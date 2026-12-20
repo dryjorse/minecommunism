@@ -137,8 +137,9 @@ function pruneSessions() {
 
 // ---------- login throttling (per IP and per nick)
 const fails = new Map();
-const LIMIT = 8, WINDOW = 15 * 60e3;
-function blocked(key) { const f = fails.get(key); if (!f) return false; if (Date.now() - f.t > WINDOW) { fails.delete(key); return false; } return f.n >= LIMIT; }
+// 8 failed logins per IP or nick; registrations get more room, since a whole group may sign up from one network
+const LIMIT = 8, REG_LIMIT = 30, WINDOW = 15 * 60e3;
+function blocked(key) { const f = fails.get(key); if (!f) return false; if (Date.now() - f.t > WINDOW) { fails.delete(key); return false; } return f.n >= (key.startsWith('reg:') ? REG_LIMIT : LIMIT); }
 function fail(key) { const f = fails.get(key); if (!f || Date.now() - f.t > WINDOW) fails.set(key, { n: 1, t: Date.now() }); else f.n++; }
 
 // ---------- http plumbing
