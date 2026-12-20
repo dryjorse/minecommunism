@@ -4,7 +4,7 @@ services:
     name: minecraft-checklist
     runtime: node
     plan: free
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci && npm run build
     startCommand: node server.js
     healthCheckPath: /api/state
     envVars:

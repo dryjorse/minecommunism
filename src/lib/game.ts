@@ -1,0 +1,53 @@
+import type { Item } from '../api/types';
+
+export const STACK = 64;
+
+/** 97 → "1 ст. + 33", 40 → "40 шт." */
+export function stacks(n: number): string {
+  const v = Math.max(0, Math.round(n || 0));
+  if (v < STACK) return `${v} шт.`;
+  const s = Math.floor(v / STACK), r = v % STACK;
+  return `${s} ст.${r ? ` + ${r}` : ''}`;
+}
+
+export const clampInt = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+
+/** Counted towards progress: all of it once handed in, otherwise what is gathered (up to the need). */
+export const gotOf = (i: Item) => (i.done ? i.needed : Math.min(i.needed, i.gathered));
+
+export function progressOf(items: Item[]): number {
+  let need = 0, got = 0;
+  for (const i of items) {
+    need += i.needed;
+    got += gotOf(i);
+  }
+  return need ? got / need : 0;
+}
+
+export const leftOf = (items: Item[]) =>
+  items.reduce((a, i) => a + (i.done ? 0 : Math.max(0, i.needed - i.gathered)), 0);
+
+export type Tone = 'ok' | 'mid' | 'no';
+export function statusOf(i: Item, assigned: boolean): { label: string; tone: Tone } {
+  if (!assigned) return { label: 'Свободно', tone: 'no' };
+  if (i.done) return { label: 'Сдано', tone: 'ok' };
+  if (i.needed && i.gathered >= i.needed) return { label: 'Собрано, сдать', tone: 'mid' };
+  return i.gathered > 0 ? { label: 'Собираю', tone: 'mid' } : { label: 'Не начато', tone: 'no' };
+}
+
+export const byCreated = <T extends { created: number }>(a: T, b: T) => a.created - b.created;
+export const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name, 'ru');
+
+/** Items created optimistically carry a temporary id until the server confirms them. */
+export const isTemp = (id: string) => id.startsWith('tmp-');
+export const tempId = () => `tmp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export const pct = (p: number) => `${Math.round(p * 100)}%`;
+
+/** plural(5, ['ресурс', 'ресурса', 'ресурсов']) → 'ресурсов' */
+export function plural(n: number, [one, few, many]: [string, string, string]): string {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}

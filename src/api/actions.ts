@@ -1,0 +1,139 @@
+import { canonical } from '../lib/resources';
+import { tempId } from '../lib/game';
+import { toast } from '../lib/toast';
+import { request } from './http';
+import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
+import type { ActionResult, AppState, Build, Item } from './types';
+
+const enc = encodeURIComponent;
+const post = (url: string, body?: unknown) => () => request<ActionResult>('POST', url, body);
+const patch = (url: string, body: unknown) => () => request<ActionResult>('PATCH', url, body);
+const del = (url: string) => () => request<ActionResult>('DELETE', url);
+
+const mapItem = (s: AppState, id: string, f: (i: Item) => Item): AppState => ({
+  ...s,
+  items: s.items.map(i => (i.id === id ? f(i) : i)),
+});
+const mapBuild = (s: AppState, id: string, f: (b: Build) => Build): AppState => ({
+  ...s,
+  builds: s.builds.map(b => (b.id === id ? f(b) : b)),
+});
+
+/** Await an action; show its error (and an optional success message) as a toast. */
+export async function perform<T>(p: Promise<T>, ok?: string | ((r: T) => string | undefined)): Promise<T | undefined> {
+  try {
+    const r = await p;
+    const msg = typeof ok === 'function' ? ok(r) : ok;
+    if (msg) toast.ok(msg);
+    return r;
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e));
+    return undefined;
+  }
+}
+
+// ---------- account
+export const login = (name: string, password: string) =>
+  runAction(post('/api/login', { name, password }));
+export const register = (name: string, password: string, invite?: string) =>
+  runAction(post('/api/register', { name, password, invite }));
+export const logout = () => runAction(post('/api/logout'));
+export const changePassword = (oldPassword: string, newPassword: string) =>
+  runAction(post('/api/password', { oldPassword, newPassword }));
+
+// ---------- builds (admin)
+export function addBuild(name: string, desc: string) {
+  const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now() };
+  return runAction(post('/api/builds', { name, desc }), s => ({ ...s, builds: [...s.builds, b] }));
+}
+export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc'>>) =>
+  runAction(patch(`/api/builds/${enc(id)}`, p), s => mapBuild(s, id, b => ({ ...b, ...p })));
+export const deleteBuild = (id: string) =>
+  runAction(del(`/api/builds/${enc(id)}`), s => ({
+    ...s,
+    builds: s.builds.filter(b => b.id !== id),
+    items: s.items.filter(i => i.buildId !== id),
+  }));
+export const autoAssign = (buildId: string) => runAction(post(`/api/builds/${enc(buildId)}/auto`));
+
+// ---------- items
+export function addItem(p: { buildId: string; resource: string; needed: number; assignee: string }) {
+  const it: Item = { id: tempId(), ...p, resource: canonical(p.resource), gathered: 0, done: false, created: Date.now() };
+  return runAction(post('/api/items', p), s => ({ ...s, items: [...s.items, it] }));
+}
+export const editItem = (id: string, p: Partial<Pick<Item, 'resource' | 'needed' | 'assignee'>>) =>
+  runAction(patch(`/api/items/${enc(id)}`, p), s =>
+    mapItem(s, id, i => ({ ...i, ...p, ...(p.resource ? { resource: canonical(p.resource) } : {}) })),
+  );
+export const deleteItem = (id: string) =>
+  runAction(del(`/api/items/${enc(id)}`), s => ({ ...s, items: s.items.filter(i => i.id !== id) }));
+export const splitItem = (id: string) => runAction(post(`/api/items/${enc(id)}/split`));
+export const takeItem = (id: string, me: string) =>
+  runAction(post(`/api/items/${enc(id)}/take`), s => mapItem(s, id, i => ({ ...i, assignee: me })));
+
+export const setDone = (id: string, done: boolean) =>
+  runAction(patch(`/api/items/${enc(id)}/progress`, { done }), s =>
+    mapItem(s, id, i => ({ ...i, done, gathered: done ? Math.max(i.gathered, i.needed) : i.gathered })),
+  );
+
+/*
+ * Gathered count: every click shows at once (a pending op), but only one request goes out,
+ * half a second after the last change. Unsent counts are flushed when the page is hidden.
+ */
+interface Draft { op: number; timer: ReturnType<typeof setTimeout>; value: number }
+const drafts = new Map<string, Draft>();
+const DRAFT_DELAY = 500;
+
+export function draftGathered(id: string, value: number) {
+  const op: Op = s => mapItem(s, id, i => ({ ...i, gathered: value }));
+  const d = drafts.get(id);
+  if (d) {
+    clearTimeout(d.timer);
+    replacePending(d.op, op);
+    d.value = value;
+    d.timer = setTimeout(() => void commitDraft(id), DRAFT_DELAY);
+  } else {
+    drafts.set(id, { op: addPending(op), value, timer: setTimeout(() => void commitDraft(id), DRAFT_DELAY) });
+  }
+}
+
+/** Change the gathered count from what is on screen right now (so fast clicks never use a stale value). */
+export function changeGathered(id: string, f: (current: number, item: Item) => number) {
+  const it = queryClient.getQueryData<AppState>(STATE_KEY)?.items.find(i => i.id === id);
+  if (it) draftGathered(id, Math.max(0, Math.round(f(it.gathered, it))));
+}
+
+async function commitDraft(id: string) {
+  const d = drafts.get(id);
+  if (!d) return;
+  drafts.delete(id);
+  try {
+    const s = await request<ActionResult>('PATCH', `/api/items/${enc(id)}/progress`, { gathered: d.value });
+    dropPending(d.op);
+    acceptServer(s);
+  } catch (e) {
+    dropPending(d.op);
+    onActionError(e);
+    toast.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    for (const [id, d] of drafts) {
+      clearTimeout(d.timer);
+      void request('PATCH', `/api/items/${enc(id)}/progress`, { gathered: d.value }, { keepalive: true }).catch(() => {});
+    }
+    drafts.clear();
+  });
+}
+
+// ---------- players (admin)
+export const deletePlayer = (id: string) =>
+  runAction(del(`/api/players/${enc(id)}`), s => ({
+    ...s,
+    players: s.players.filter(p => p.id !== id),
+    items: s.items.map(i => (i.assignee === id ? { ...i, assignee: '' } : i)),
+  }));
+export const resetPassword = (id: string, password: string) =>
+  runAction(post(`/api/players/${enc(id)}/password`, { password }));

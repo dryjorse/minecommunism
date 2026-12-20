@@ -1,0 +1,46 @@
+export interface Build {
+  id: string;
+  name: string;
+  desc: string;
+  created: number;
+}
+
+export interface Item {
+  id: string;
+  buildId: string;
+  resource: string;
+  needed: number;
+  /** player id, '' when free */
+  assignee: string;
+  gathered: number;
+  done: boolean;
+  created: number;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  admin: boolean;
+  created: number;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  admin: boolean;
+}
+
+/** Everything the page shows; the server returns it from GET /api/state and from every write. */
+export interface AppState {
+  v: number;
+  me: Me | null;
+  invite: boolean;
+  builds: Build[];
+  items: Item[];
+  players: Player[];
+}
+
+export interface ActionResult extends AppState {
+  assigned?: number;
+  created?: string;
+}
