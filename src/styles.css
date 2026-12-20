@@ -282,3 +282,37 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; }
 }
+
+/* ---------- colonies */
+.spin-panel { text-align: center; }
+.spin-panel .muted { max-width: 60ch; margin-inline: auto; }
+.spin-btn { font-size: 20px; padding: 14px 28px; margin: 8px auto 4px; }
+.spin-box { position: relative; overflow: hidden; height: 112px; margin: 14px 0 6px; background: light-dark(#e9ece4, #121411); border: 3px solid var(--soft); }
+.spin-track { position: absolute; top: 12px; left: 0; display: flex; gap: 12px; will-change: transform; }
+.spin-card { --c: #888; flex: 0 0 120px; height: 82px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 6px; font: 600 15px Rubik, system-ui, sans-serif; text-align: center; line-height: 1.15; overflow-wrap: anywhere; background: light-dark(#fff, #1d201b); border: 3px solid var(--c); border-bottom-width: 7px; box-shadow: 3px 3px 0 #0004; }
+.spin-flag { display: inline-block; width: 18px; height: 18px; background: var(--c, #888); box-shadow: inset -3px -3px 0 #0003, inset 3px 3px 0 #fff3; flex: none; }
+.spin-marker { position: absolute; top: 0; bottom: 0; left: 50%; width: 4px; margin-left: -2px; background: var(--gold, #f2c94c); box-shadow: 0 0 0 2px #0006; }
+.spin-marker::before, .spin-marker::after { content: ''; position: absolute; left: 50%; margin-left: -9px; border: 9px solid transparent; }
+.spin-marker::before { top: 0; border-top-color: var(--gold, #f2c94c); }
+.spin-marker::after { bottom: 0; border-bottom-color: var(--gold, #f2c94c); }
+.spin-result { display: inline-flex; align-items: center; gap: 10px; margin: 10px auto 4px; padding: 12px 20px; font-size: 19px; border: 3px solid var(--c); background: light-dark(#fff, #1d201b); animation: pop .25s ease-out; }
+.spin-result .spin-flag { width: 22px; height: 22px; }
+.colonies { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-block: 14px; }
+.card.colony { --c: #888; border-top: 8px solid var(--c); margin: 0; }
+.colony-head { display: flex; align-items: center; gap: 10px; }
+.colony-head .spin-flag { background: var(--c); }
+.colony-head h2, .colony-head .h2 { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.colony-count { font: 24px 'Pixelify Sans', monospace; color: var(--c); }
+.colony-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.colony-list li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.colony-list li.me { font-weight: 600; }
+.colony-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colony-tools { display: flex; gap: 4px; align-items: center; }
+.colony-tools select { min-height: 28px; padding: 1px 4px; font-size: 13px; max-width: 110px; }
+.colony-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--soft); }
+.colony-foot input[type=color], .colony-new input[type=color] { width: 44px; min-height: 36px; padding: 2px; flex: none; }
+.chip-select { min-height: 24px; padding: 0 2px; font-size: 13px; margin-left: 4px; }
+@media (max-width: 640px) {
+  .spin-box { height: 100px; }
+  .spin-card { flex-basis: 120px; height: 72px; font-size: 14px; }
+}

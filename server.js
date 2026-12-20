@@ -22,7 +22,7 @@ const SESSION_DAYS = 60;
 
 // ---------- storage
 // State is small and kept in memory; every change is persisted (one JSONB row, or an atomically written file).
-let D = { v: 1, users: [], sessions: {}, builds: [], items: [] };
+let D = { v: 1, users: [], sessions: {}, builds: [], items: [], colonies: [] };
 let pool = null, writing = null, dirty = false;
 
 async function load() {
@@ -187,6 +187,7 @@ function publicState(u) {
     invite: !!INVITE,
     builds: D.builds,
     items: D.items,
+    colonies: D.colonies,
     players: D.users.map(x => ({ id: x.id, name: x.name, admin: !!x.admin, created: x.created }))
   };
 }
@@ -278,6 +279,21 @@ function carveItem(i, amount, assignee) {
   i.needed = keep; i.gathered = kept;
   return null;
 }
+
+// ---------- colonies: players spin once and land in a random colony among the smallest ones,
+// so sizes never differ by more than one, however many players come and in whatever order
+const COLOR_RE = /^#[0-9a-f]{6}$/i;
+const colony = cid => D.colonies.find(c => c.id === cid);
+const colonyOfPlayer = pid => D.colonies.find(c => c.members.includes(pid));
+function leaveColonies(pid) { for (const c of D.colonies) c.members = c.members.filter(x => x !== pid); }
+function placeInSmallest(pid) {
+  const min = Math.min(...D.colonies.map(c => c.members.length));
+  const pick = D.colonies.filter(c => c.members.length === min);
+  const c = pick[crypto.randomInt(pick.length)];
+  c.members.push(pid);
+  return c;
+}
+let colonyUndo = null; // { token, t, members: {colonyId: [...]} }
 
 // undo for big admin actions: a snapshot of the build's shares and members, kept in memory for a short while
 const UNDO_MS = 20e3; // the toast shows 15 s; a little slack for slow networks
@@ -371,6 +387,13 @@ async function api(req, res, url) {
     }
   }
 
+  if (m === 'POST' && p[0] === 'colonies' && p[1] === 'spin') {
+    if (!D.colonies.length) return err(res, 400, 'Колоний пока нет');
+    const had = colonyOfPlayer(u.id); if (had) return err(res, 409, `Вы уже в колонии «${had.name}»`);
+    const c = placeInSmallest(u.id);
+    save(); return ok({ colony: c.id });
+  }
+
   // --- admin only below
   if (!u.admin) return err(res, 403, 'Это может только админ');
 
@@ -438,12 +461,60 @@ async function api(req, res, url) {
       addMember(build(i.buildId), assignee); save(); return ok();
     }
   }
+  if (p[0] === 'colonies') {
+    if (m === 'POST' && !p[1]) {
+      const name = str(b.name, 1, 40); if (!name) return err(res, 400, 'Название: 1–40 символов');
+      if (D.colonies.some(c => lc(c.name) === lc(name))) return err(res, 409, 'Такая колония уже есть');
+      const color = COLOR_RE.test(b.color || '') ? b.color : '#5b8c32';
+      const c = { id: id(), name, color, created: Date.now(), members: [] };
+      D.colonies.push(c); save(); return ok({ created: c.id });
+    }
+    if (m === 'POST' && p[1] === 'move') {
+      const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Нет такого игрока');
+      const c = b.colonyId ? colony(b.colonyId) : null; if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
+      leaveColonies(pid); if (c) c.members.push(pid); save(); return ok();
+    }
+    if (m === 'POST' && p[1] === 'reset') {
+      if (b.playerId) { leaveColonies(String(b.playerId)); save(); return ok(); }
+      const token = crypto.randomBytes(8).toString('hex');
+      colonyUndo = { token, t: Date.now(), members: Object.fromEntries(D.colonies.map(c => [c.id, [...c.members]])) };
+      for (const c of D.colonies) c.members = [];
+      save(); return ok({ undo: token });
+    }
+    if (m === 'POST' && p[1] === 'undo') {
+      const un = colonyUndo;
+      if (!un || un.token !== b.token || Date.now() - un.t > UNDO_MS) return err(res, 409, 'Отменить уже нельзя');
+      colonyUndo = null;
+      // put back everyone who was placed, unless they have spun into a colony again in the meantime
+      for (const c of D.colonies) for (const pid of un.members[c.id] || []) if (user(pid) && !colonyOfPlayer(pid)) c.members.push(pid);
+      save(); return ok();
+    }
+    if (m === 'POST' && p[1] === 'fill') {
+      if (!D.colonies.length) return err(res, 400, 'Колоний пока нет');
+      const left = D.users.filter(x => !x.admin && !colonyOfPlayer(x.id)).map(x => x.id);
+      for (let k = left.length - 1; k > 0; k--) { const j = crypto.randomInt(k + 1); [left[k], left[j]] = [left[j], left[k]]; }
+      for (const pid of left) placeInSmallest(pid);
+      save(); return ok({ assigned: left.length });
+    }
+    const c = colony(p[1]); if (!c) return err(res, 404, 'Колония не найдена');
+    if (m === 'PATCH' && !p[2]) {
+      if ('name' in b) {
+        const name = str(b.name, 1, 40); if (!name) return err(res, 400, 'Название: 1–40 символов');
+        if (D.colonies.some(x => x !== c && lc(x.name) === lc(name))) return err(res, 409, 'Такая колония уже есть');
+        c.name = name;
+      }
+      if ('color' in b) { if (!COLOR_RE.test(b.color || '')) return err(res, 400, 'Плохой цвет'); c.color = b.color; }
+      save(); return ok();
+    }
+    if (m === 'DELETE' && !p[2]) { D.colonies = D.colonies.filter(x => x !== c); save(); return ok(); }
+  }
   if (p[0] === 'players' && p[1]) {
     const x = user(p[1]); if (!x) return err(res, 404, 'Игрок не найден');
     if (m === 'DELETE') {
       if (x.admin) return err(res, 400, 'Админа удалить нельзя');
       for (const i of D.items) if (i.assignee === x.id) i.assignee = '';
       for (const bl of D.builds) if (bl.members) bl.members = bl.members.filter(pid => pid !== x.id);
+      leaveColonies(x.id);
       D.users = D.users.filter(y => y !== x);
       for (const [k, s] of Object.entries(D.sessions)) if (s.uid === x.id) delete D.sessions[k];
       save(); return ok();
@@ -507,6 +578,7 @@ const server = http.createServer(async (req, res) => {
   await load();
   ensureAdmin();
   migrateMembers();
+  if (!Array.isArray(D.colonies)) D.colonies = [];
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)

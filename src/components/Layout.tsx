@@ -48,6 +48,7 @@ export function Layout() {
         <nav className="wrap tabs" aria-label="Разделы">
           <NavLink to="/my">Мои задания</NavLink>
           <NavLink to="/builds">Постройки</NavLink>
+          <NavLink to="/colonies">Колонии</NavLink>
           <NavLink to="/players">Игроки</NavLink>
         </nav>
       </header>

@@ -3,7 +3,7 @@ import { tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
 import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
-import type { ActionResult, AppState, Build, Item } from './types';
+import type { ActionResult, AppState, Build, Item, Colony } from './types';
 
 const enc = encodeURIComponent;
 const post = (url: string, body?: unknown) => () => request<ActionResult>('POST', url, body);
@@ -165,3 +165,27 @@ export const deletePlayer = (id: string) =>
   }));
 export const resetPassword = (id: string, password: string) =>
   runAction(post(`/api/players/${enc(id)}/password`, { password }));
+
+// ---------- colonies
+const mapColonies = (s: AppState, f: (c: Colony) => Colony): AppState => ({ ...s, colonies: s.colonies.map(f) });
+const without = (c: Colony, pid: string): Colony => (c.members.includes(pid) ? { ...c, members: c.members.filter(m => m !== pid) } : c);
+
+/** The server picks the colony; no optimistic guess, the roulette shows the answer. */
+export const spinColony = () => runAction(post('/api/colonies/spin'));
+export const addColony = (name: string, color: string) => runAction(post('/api/colonies', { name, color }));
+export const editColony = (id: string, p: Partial<Pick<Colony, 'name' | 'color'>>) =>
+  runAction(patch(`/api/colonies/${enc(id)}`, p), s => mapColonies(s, c => (c.id === id ? { ...c, ...p } : c)));
+export const deleteColony = (id: string) =>
+  runAction(del(`/api/colonies/${enc(id)}`), s => ({ ...s, colonies: s.colonies.filter(c => c.id !== id) }));
+export const moveToColony = (playerId: string, colonyId: string) =>
+  runAction(post('/api/colonies/move', { playerId, colonyId }), s =>
+    mapColonies(s, c => {
+      const c2 = without(c, playerId);
+      return c.id === colonyId ? { ...c2, members: [...c2.members, playerId] } : c2;
+    }),
+  );
+export const resetColonyPlayer = (playerId: string) =>
+  runAction(post('/api/colonies/reset', { playerId }), s => mapColonies(s, c => without(c, playerId)));
+export const resetColonies = () => runAction(post('/api/colonies/reset', {}), s => mapColonies(s, c => ({ ...c, members: [] })));
+export const undoColonies = (token: string) => runAction(post('/api/colonies/undo', { token }));
+export const fillColonies = () => runAction(post('/api/colonies/fill'));

@@ -7,6 +7,16 @@ export interface Build {
   members: string[];
 }
 
+export interface Colony {
+  id: string;
+  name: string;
+  /** #rrggbb */
+  color: string;
+  created: number;
+  /** player ids */
+  members: string[];
+}
+
 export interface Item {
   id: string;
   buildId: string;
@@ -39,6 +49,7 @@ export interface AppState {
   invite: boolean;
   builds: Build[];
   items: Item[];
+  colonies: Colony[];
   players: Player[];
 }
 
@@ -46,6 +57,8 @@ export interface ActionResult extends AppState {
   assigned?: number;
   created?: string;
   freed?: number;
+  /** colony id the spin landed in */
+  colony?: string;
   /** token for POST /api/builds/:id/undo, valid for a few seconds */
   undo?: string;
 }
