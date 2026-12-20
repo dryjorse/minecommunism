@@ -3,6 +3,8 @@ export interface Build {
   name: string;
   desc: string;
   created: number;
+  /** player ids taking part in this build */
+  members: string[];
 }
 
 export interface Item {
@@ -43,4 +45,7 @@ export interface AppState {
 export interface ActionResult extends AppState {
   assigned?: number;
   created?: string;
+  freed?: number;
+  /** token for POST /api/builds/:id/undo, valid for a few seconds */
+  undo?: string;
 }

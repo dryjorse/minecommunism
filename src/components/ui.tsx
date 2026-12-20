@@ -117,9 +117,12 @@ export function Toaster() {
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map(t => (
-        <button key={t.id} type="button" className={`toast ${t.tone}`} onClick={() => dismissToast(t.id)}>
-          {t.text}
-        </button>
+        <div key={t.id} className={`toast ${t.tone}`}>
+          <span className="toast-text" onClick={() => dismissToast(t.id)}>{t.text}</span>
+          {t.action && (
+            <button type="button" className="btn sm light" onClick={() => { dismissToast(t.id); t.action!.run(); }}>{t.action.label}</button>
+          )}
+        </div>
       ))}
     </div>
   );

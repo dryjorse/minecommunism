@@ -1,9 +1,10 @@
-import { useState, type MouseEvent } from 'react';
-import { deleteItem, editItem, perform, setDone, splitItem, takeItem } from '../api/actions';
+import { useState, type FormEvent, type MouseEvent } from 'react';
+import { carveItem, deleteItem, editItem, perform, setDone, splitItem, takeItem } from '../api/actions';
 import type { Item } from '../api/types';
 import { useData, type Data } from '../api/useData';
 import { byCreated, clampInt, gotOf, isTemp, plural, stacks, statusOf, type Tone } from '../lib/game';
 import { playerColor } from '../lib/resources';
+import { PlayerOptions } from './Members';
 import { GatheredStepper } from './Stepper';
 import { Avatar, BlockIcon, ConfirmButton, InlineEdit } from './ui';
 
@@ -78,6 +79,39 @@ function Who({ g, d }: { g: Group; d: Data }) {
   );
 }
 
+/** «Отделить»: cut an amount off this share and give it to someone (or leave it free). */
+function CarveForm({ item, onClose }: { item: Item; onClose: () => void }) {
+  const [qty, setQty] = useState(item.needed >= 128 ? '1' : String(Math.max(1, Math.floor(item.needed / 2))));
+  const [unit, setUnit] = useState(item.needed >= 128 ? '64' : '1');
+  const [to, setTo] = useState('');
+  const amount = clampInt(qty) * Number(unit);
+  const bad = !(amount >= 1 && amount < item.needed);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (bad) return;
+    const r = await perform(carveItem(item.id, amount, to), `Отделено ${stacks(amount)}`);
+    if (r) onClose();
+  };
+  return (
+    <form className="rt-row carve" onSubmit={submit}>
+      <span className="muted">Отделить из доли {stacks(item.needed)}:</span>
+      <input type="number" min={1} aria-label="Сколько отделить" value={qty} onChange={e => setQty(e.target.value)} autoFocus />
+      <select aria-label="Единица" value={unit} onChange={e => setUnit(e.target.value)}>
+        <option value="64">стаков</option>
+        <option value="1">шт.</option>
+      </select>
+      <span className="muted">→</span>
+      <select aria-label="Кому" value={to} onChange={e => setTo(e.target.value)}>
+        <option value="">— свободно —</option>
+        <PlayerOptions buildId={item.buildId} />
+      </select>
+      <button className="btn go sm" disabled={bad}>Отделить</button>
+      <button type="button" className="btn ghost sm" onClick={onClose}>Отмена</button>
+      {bad && <span className="carve-err">можно от 1 до {item.needed - 1} шт.</span>}
+    </form>
+  );
+}
+
 function ShareRow({ item, d }: { item: Item; d: Data }) {
   const temp = isTemp(item.id);
   const owner = d.playerById.get(d.ownerOf(item));
@@ -85,13 +119,15 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
   const admin = d.isAdmin && !temp;
   const canProg = !temp && d.canProgress(item);
   const [busy, setBusy] = useState(false);
+  const [carving, setCarving] = useState(false);
   return (
+    <>
     <div className={`rt-row share${mine ? ' me' : ''}${item.done ? ' done' : ''}${temp ? ' temp' : ''}`}>
       <div className="c-name">
         {admin ? (
           <select className="assign" aria-label={`Кто добывает: ${item.resource}`} value={owner?.id ?? ''} onChange={e => void perform(editItem(item.id, { assignee: e.target.value }))}>
             <option value="">— свободно —</option>
-            {d.players.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <PlayerOptions buildId={item.buildId} />
           </select>
         ) : owner ? (
           <span className="who"><Avatar name={owner.name} /><span className="who-name">{owner.name}{mine && ' (вы)'}</span></span>
@@ -129,12 +165,15 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
                 disabled={busy}
                 onClick={async () => { setBusy(true); await perform(splitItem(item.id), `«${item.resource}» разделено`); setBusy(false); }}
               >÷</button>
+              <button type="button" className={carving ? 'ic sm on' : 'ic sm'} title="Отделить часть доли другому игроку" aria-label="Отделить часть" aria-expanded={carving} disabled={item.done || item.needed < 2} onClick={() => setCarving(v => !v)}>✂</button>
               <ConfirmButton className="ic sm" title="Удалить долю" confirmText="Удалить?" onConfirm={() => void perform(deleteItem(item.id))}>✕</ConfirmButton>
             </>
           )}
         </div>
       )}
     </div>
+    {carving && <CarveForm item={item} onClose={() => setCarving(false)} />}
+    </>
   );
 }
 

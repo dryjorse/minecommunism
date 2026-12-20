@@ -32,6 +32,16 @@ export async function perform<T>(p: Promise<T>, ok?: string | ((r: T) => string 
   }
 }
 
+/** Run an admin action that returns an undo token and offer «Отменить» for 15 s. */
+export async function withUndo(buildId: string, p: Promise<ActionResult>, message: (r: ActionResult) => string) {
+  const r = await perform(p);
+  if (r?.undo) {
+    const token = r.undo;
+    toast.undo(message(r), () => void perform(undoBuild(buildId, token), 'Отменено'));
+  } else if (r) toast.ok(message(r));
+  return r;
+}
+
 // ---------- account
 export const login = (name: string, password: string) =>
   runAction(post('/api/login', { name, password }));
@@ -43,7 +53,7 @@ export const changePassword = (oldPassword: string, newPassword: string) =>
 
 // ---------- builds (admin)
 export function addBuild(name: string, desc: string) {
-  const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now() };
+  const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now(), members: [] };
   return runAction(post('/api/builds', { name, desc }), s => ({ ...s, builds: [...s.builds, b] }));
 }
 export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc'>>) =>
@@ -54,7 +64,20 @@ export const deleteBuild = (id: string) =>
     builds: s.builds.filter(b => b.id !== id),
     items: s.items.filter(i => i.buildId !== id),
   }));
-export const autoAssign = (buildId: string) => runAction(post(`/api/builds/${enc(buildId)}/auto`));
+/** 'free': hand out free shares; 'all': also re-deal every untouched share. */
+export const distribute = (buildId: string, mode: 'free' | 'all') => runAction(post(`/api/builds/${enc(buildId)}/auto`, { mode }));
+export const undoBuild = (buildId: string, token: string) => runAction(post(`/api/builds/${enc(buildId)}/undo`, { token }));
+export const addMember = (buildId: string, playerId: string) =>
+  runAction(post(`/api/builds/${enc(buildId)}/members`, { playerId }), s =>
+    mapBuild(s, buildId, b => ({ ...b, members: b.members.includes(playerId) ? b.members : [...b.members, playerId] })),
+  );
+export const removeMember = (buildId: string, playerId: string) =>
+  runAction(del(`/api/builds/${enc(buildId)}/members/${enc(playerId)}`), s => ({
+    ...mapBuild(s, buildId, b => ({ ...b, members: b.members.filter(m => m !== playerId) })),
+    items: s.items.map(i => (i.buildId === buildId && i.assignee === playerId && !i.done ? { ...i, assignee: '' } : i)),
+  }));
+export const carveItem = (id: string, amount: number, assignee: string) =>
+  runAction(post(`/api/items/${enc(id)}/carve`, { amount, assignee }));
 
 // ---------- items
 export function addItem(p: { buildId: string; resource: string; needed: number; assignee: string }) {
@@ -68,8 +91,13 @@ export const editItem = (id: string, p: Partial<Pick<Item, 'resource' | 'needed'
 export const deleteItem = (id: string) =>
   runAction(del(`/api/items/${enc(id)}`), s => ({ ...s, items: s.items.filter(i => i.id !== id) }));
 export const splitItem = (id: string) => runAction(post(`/api/items/${enc(id)}/split`));
-export const takeItem = (id: string, me: string) =>
-  runAction(post(`/api/items/${enc(id)}/take`), s => mapItem(s, id, i => ({ ...i, assignee: me })));
+export function takeItem(id: string, me: string) {
+  return runAction(post(`/api/items/${enc(id)}/take`), s => {
+    const it = s.items.find(i => i.id === id);
+    const s2 = mapItem(s, id, i => ({ ...i, assignee: me }));
+    return it ? mapBuild(s2, it.buildId, b => ({ ...b, members: b.members.includes(me) ? b.members : [...b.members, me] })) : s2;
+  });
+}
 
 export const setDone = (id: string, done: boolean) =>
   runAction(patch(`/api/items/${enc(id)}/progress`, { done }), s =>

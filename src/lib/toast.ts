@@ -4,6 +4,7 @@ export interface Toast {
   id: number;
   text: string;
   tone: 'ok' | 'error';
+  action?: { label: string; run: () => void };
 }
 
 let toasts: Toast[] = [];
@@ -16,16 +17,18 @@ export function dismissToast(id: number) {
   emit();
 }
 
-function push(text: string, tone: Toast['tone']) {
+function push(text: string, tone: Toast['tone'], action?: Toast['action'], ms?: number) {
   const id = ++seq;
-  toasts = [...toasts.filter(t => t.text !== text), { id, text, tone }].slice(-4);
+  toasts = [...toasts.filter(t => t.text !== text), { id, text, tone, action }].slice(-4);
   emit();
-  setTimeout(() => dismissToast(id), tone === 'error' ? 6000 : 3500);
+  setTimeout(() => dismissToast(id), ms ?? (tone === 'error' ? 6000 : 3500));
 }
 
 export const toast = {
   ok: (text: string) => push(text, 'ok'),
   error: (text: string) => push(text, 'error'),
+  /** a message with an «Отменить» button, shown for 15 s */
+  undo: (text: string, run: () => void) => push(text, 'ok', { label: 'Отменить', run }, 15000),
 };
 
 export const useToasts = () =>

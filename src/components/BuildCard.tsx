@@ -1,15 +1,15 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { addItem, autoAssign, deleteBuild, editBuild, perform } from '../api/actions';
+import { addItem, deleteBuild, distribute, editBuild, perform, withUndo } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
 import { clampInt, isTemp, pct, progressOf } from '../lib/game';
 import { RESOURCE_NAMES } from '../lib/resources';
 import { ResourceTable, resourceSummary } from './ResourceTable';
-import { Avatar, ConfirmButton, InlineEdit, ProgressBar } from './ui';
+import { Members, PlayerOptions } from './Members';
+import { ConfirmButton, InlineEdit, ProgressBar } from './ui';
 
 function AddResourceForm({ buildId }: { buildId: string }) {
-  const { data } = useData();
   const nameRef = useRef<HTMLInputElement>(null);
   const [resource, setResource] = useState('');
   const [qty, setQty] = useState('1');
@@ -33,7 +33,7 @@ function AddResourceForm({ buildId }: { buildId: string }) {
       </select>
       <select aria-label="Кто добывает" value={assignee} onChange={e => setAssignee(e.target.value)}>
         <option value="">— никто —</option>
-        {data?.players.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        <PlayerOptions buildId={buildId} />
       </select>
       <button className="btn go">Добавить</button>
       <datalist id="res-list">{RESOURCE_NAMES.map(n => <option key={n} value={n} />)}</datalist>
@@ -50,9 +50,13 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
   const items = data.items.filter(i => i.buildId === build.id);
   const p = progressOf(items);
   const free = items.filter(i => !data.ownerOf(i)).length;
-  const perPlayer = data.players
-    .map(pl => ({ pl, its: items.filter(i => data.ownerOf(i) === pl.id) }))
-    .filter(x => x.its.length);
+  const run = async (mode: 'free' | 'all') => {
+    setAssigning(true);
+    await withUndo(build.id, distribute(build.id, mode), r =>
+      r.assigned ? `${mode === 'all' ? 'Перераспределено' : 'Роздано'} долей: ${r.assigned}` : 'Раздавать нечего',
+    );
+    setAssigning(false);
+  };
 
   const title = <h2>{build.name}</h2>;
   return (
@@ -81,13 +85,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         {resourceSummary(items)}{free > 0 && <> · свободных долей {free}</>}
         {admin && linked && <> · <Link to={`/builds/${build.id}`}>открыть</Link></>}
       </p>
-      {perPlayer.length > 0 && (
-        <div className="who-chips">
-          {perPlayer.map(({ pl, its }) => (
-            <span key={pl.id} className="chip"><Avatar name={pl.name} />{pl.name} · {its.filter(i => i.done).length}/{its.length}</span>
-          ))}
-        </div>
-      )}
+      {!temp && <Members build={build} />}
       {items.length ? (
         <ResourceTable items={items} />
       ) : (
@@ -97,18 +95,18 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         <>
           <AddResourceForm buildId={build.id} />
           <div className="bact">
-            <button
-              type="button"
-              className="btn"
-              disabled={assigning || !free}
-              onClick={async () => {
-                setAssigning(true);
-                await perform(autoAssign(build.id), r => (r.assigned ? `Распределено ресурсов: ${r.assigned}` : 'Свободных ресурсов нет'));
-                setAssigning(false);
-              }}
-            >
-              {assigning ? 'Распределяю…' : 'Распределить свободные поровну'}
+            <button type="button" className="btn" disabled={assigning || !free} title="Раздать участникам только свободные доли" onClick={() => void run('free')}>
+              {assigning ? 'Распределяю…' : 'Раздать свободное'}
             </button>
+            <ConfirmButton
+              className="btn"
+              disabled={assigning}
+              title="Собрать обратно все доли, по которым ещё ничего не собрано, и раздать участникам заново"
+              confirmText="Точно перераспределить?"
+              onConfirm={() => void run('all')}
+            >
+              Распределить заново
+            </ConfirmButton>
             <ConfirmButton onConfirm={() => void perform(deleteBuild(build.id), 'Постройка удалена')}>Удалить постройку</ConfirmButton>
           </div>
         </>

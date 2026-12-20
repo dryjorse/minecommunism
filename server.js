@@ -192,23 +192,73 @@ function publicState(u) {
 }
 
 // ---------- domain actions
-function autoAssign(bid) {
-  const load = Object.fromEntries(D.users.map(p => [p.id, 0]));
-  for (const i of D.items) if (i.assignee in load && !i.done) load[i.assignee] += Math.max(0, i.needed - i.gathered) * weight(i.resource);
-  const free = D.items.filter(i => i.buildId === bid && !i.assignee && !i.done)
-    .sort((a, b) => b.needed * weight(b.resource) - a.needed * weight(a.resource));
-  for (const i of free) {
-    const pid = Object.keys(load).sort((a, b) => load[a] - load[b])[0];
-    load[pid] += i.needed * weight(i.resource);
-    i.assignee = pid;
+const STACK = 64;
+const players = () => D.users.filter(u => !u.admin).map(u => u.id);
+const membersOf = bl => (bl.members || []).filter(pid => user(pid));
+function addMember(bl, pid) {
+  if (pid && user(pid) && !(bl.members || []).includes(pid)) bl.members = [...(bl.members || []), pid];
+}
+// builds made before member lists existed: every player except the admin, plus anyone who already has a share there
+function migrateMembers() {
+  let changed = false;
+  for (const bl of D.builds) {
+    if (Array.isArray(bl.members)) continue;
+    const owners = D.items.filter(i => i.buildId === bl.id && i.assignee && user(i.assignee)).map(i => i.assignee);
+    bl.members = [...new Set([...players(), ...owners])];
+    changed = true;
   }
-  return free.length;
+  if (changed) save();
+}
+
+/*
+ * Distribute a build among its members, balanced by remaining work × resource weight.
+ * mode 'free': only free shares. mode 'all': also every untouched share (nothing gathered, not done).
+ * Untouched shares of one resource are pooled and handed out in whole stacks (anything under a stack goes whole),
+ * so each member ends up with one share per resource. Free shares that already have progress move as they are.
+ * Shares with progress and handed-in shares stay and count as their owner's load.
+ */
+function distribute(bl, mode) {
+  const mem = membersOf(bl);
+  if (!mem.length) return { error: 'В постройке нет участников' };
+  const its = D.items.filter(i => i.buildId === bl.id && !i.done);
+  const isFree = i => !i.assignee || !user(i.assignee);
+  const untouched = i => i.gathered === 0;
+  const pooled = its.filter(i => untouched(i) && (isFree(i) || mode === 'all'));
+  const movers = its.filter(i => isFree(i) && !untouched(i));
+  const load = Object.fromEntries(mem.map(pid => [pid, 0]));
+  for (const i of its) if (!pooled.includes(i) && !movers.includes(i) && i.assignee in load) load[i.assignee] += Math.max(0, i.needed - i.gathered) * weight(i.resource);
+  const least = () => mem.reduce((a, b) => (load[b] < load[a] ? b : a));
+  for (const i of movers.sort((a, b) => (b.needed - b.gathered) * weight(b.resource) - (a.needed - a.gathered) * weight(a.resource))) {
+    const pid = least(); load[pid] += Math.max(0, i.needed - i.gathered) * weight(i.resource); i.assignee = pid;
+  }
+  const pools = new Map();
+  for (const i of pooled) {
+    const k = lc(i.resource);
+    const p = pools.get(k) || { resource: i.resource, amount: 0, created: i.created };
+    p.amount += i.needed; p.created = Math.min(p.created, i.created); pools.set(k, p);
+  }
+  D.items = D.items.filter(i => !pooled.includes(i));
+  let shares = movers.length;
+  for (const p of [...pools.values()].sort((a, b) => b.amount * weight(b.resource) - a.amount * weight(a.resource))) {
+    const w = weight(p.resource), got = new Map();
+    for (let n = p.amount; n > 0;) {
+      const chunk = n > STACK ? STACK : n, pid = least();
+      got.set(pid, (got.get(pid) || 0) + chunk); load[pid] += chunk * w; n -= chunk;
+    }
+    let k = 0;
+    for (const [pid, amount] of got) {
+      D.items.push({ id: id(), buildId: bl.id, resource: p.resource, needed: amount, assignee: pid, gathered: 0, done: false, created: p.created + k++ / 100 });
+      shares++;
+    }
+  }
+  return { assigned: shares };
 }
 function splitItem(i) {
-  const ps = [...D.users].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const bl = build(i.buildId);
+  const ps = membersOf(bl).map(user).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   const k = ps.length, n = i.needed;
-  if (k < 2) return 'Нужно хотя бы 2 игрока';
-  const unit = n >= 64 * k ? 64 : 1, units = Math.floor(n / unit), base = Math.floor(units / k), extra = units % k;
+  if (k < 2) return 'Нужно хотя бы 2 участника постройки';
+  const unit = n >= STACK * k ? STACK : 1, units = Math.floor(n / unit), base = Math.floor(units / k), extra = units % k;
   if (base < 1) return 'Слишком мало, чтобы делить на всех';
   const parts = ps.map((p, j) => (base + (j < extra ? 1 : 0)) * unit); parts[k - 1] += n - units * unit;
   let g = i.gathered;
@@ -217,6 +267,36 @@ function splitItem(i) {
     const d = { buildId: i.buildId, resource: i.resource, needed: parts[j], assignee: p.id, gathered: take, done: false, created: i.created + j / 10 };
     if (j === 0) Object.assign(i, d); else D.items.push({ id: id(), ...d });
   });
+  return null;
+}
+// cut `amount` off a share into a new one; gathered stays with the original, any excess moves to the new share
+function carveItem(i, amount, assignee) {
+  if (i.done) return 'Доля уже сдана';
+  if (!(amount >= 1 && amount < i.needed)) return `Можно отделить от 1 до ${i.needed - 1} шт.`;
+  const keep = i.needed - amount, kept = Math.min(i.gathered, keep);
+  D.items.push({ id: id(), buildId: i.buildId, resource: i.resource, needed: amount, assignee, gathered: i.gathered - kept, done: false, created: i.created + 0.01 });
+  i.needed = keep; i.gathered = kept;
+  return null;
+}
+
+// undo for big admin actions: a snapshot of the build's shares and members, kept in memory for a short while
+const UNDO_MS = 20e3; // the toast shows 15 s; a little slack for slow networks
+const undos = new Map();
+function snapshot(bl) {
+  const token = crypto.randomBytes(8).toString('hex');
+  undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
+  for (const [k, u] of undos) if (Date.now() - u.t > UNDO_MS) undos.delete(k);
+  return token;
+}
+function restore(bl, token) {
+  const u = undos.get(token);
+  if (!u || u.bid !== bl.id || Date.now() - u.t > UNDO_MS) return 'Отменить уже нельзя';
+  undos.delete(token);
+  const now = new Map(D.items.filter(i => i.buildId === bl.id).map(i => [i.id, i]));
+  // shares that still exist keep what players marked in the meantime
+  const back = u.items.map(i => { const c = now.get(i.id); return c ? { ...i, gathered: c.gathered, done: c.done } : i; });
+  D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
+  bl.members = u.members;
   return null;
 }
 
@@ -287,7 +367,7 @@ async function api(req, res, url) {
     }
     if (m === 'POST' && p[2] === 'take') {
       if (i.assignee) return err(res, 409, 'Этот ресурс уже кто-то взял');
-      i.assignee = u.id; save(); return ok();
+      i.assignee = u.id; addMember(build(i.buildId), u.id); save(); return ok();
     }
   }
 
@@ -297,7 +377,7 @@ async function api(req, res, url) {
   if (m === 'POST' && p[0] === 'builds' && !p[1]) {
     const name = str(b.name, 1, 80); if (!name) return err(res, 400, 'Название: до 80 символов');
     const desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
-    const nb = { id: id(), name, desc, created: Date.now() };
+    const nb = { id: id(), name, desc, created: Date.now(), members: players() };
     D.builds.push(nb); save(); return ok({ created: nb.id });
   }
   if (p[0] === 'builds' && p[1]) {
@@ -307,33 +387,63 @@ async function api(req, res, url) {
       if ('desc' in b) bl.desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
       save(); return ok();
     }
-    if (m === 'DELETE') { D.items = D.items.filter(i => i.buildId !== bl.id); D.builds = D.builds.filter(x => x !== bl); save(); return ok(); }
-    if (m === 'POST' && p[2] === 'auto') { if (!D.users.length) return err(res, 400, 'Нет игроков'); const n = autoAssign(bl.id); save(); return ok({ assigned: n }); }
+    if (m === 'DELETE' && !p[2]) { D.items = D.items.filter(i => i.buildId !== bl.id); D.builds = D.builds.filter(x => x !== bl); save(); return ok(); }
+    if (m === 'POST' && p[2] === 'auto') {
+      const mode = b.mode === 'all' ? 'all' : 'free';
+      const token = snapshot(bl);
+      const r = distribute(bl, mode);
+      if (r.error) { undos.delete(token); return err(res, 400, r.error); }
+      save(); return ok({ assigned: r.assigned, undo: token });
+    }
+    if (m === 'POST' && p[2] === 'members' && !p[3]) {
+      const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Нет такого игрока');
+      addMember(bl, pid); save(); return ok();
+    }
+    if (m === 'DELETE' && p[2] === 'members' && p[3]) {
+      const pid = p[3];
+      const token = snapshot(bl);
+      bl.members = (bl.members || []).filter(x => x !== pid);
+      let freed = 0;
+      for (const i of D.items) if (i.buildId === bl.id && i.assignee === pid && !i.done) { i.assignee = ''; freed++; }
+      save(); return ok({ freed, undo: token });
+    }
+    if (m === 'POST' && p[2] === 'undo') {
+      const e = restore(bl, String(b.token || '')); if (e) return err(res, 409, e);
+      save(); return ok();
+    }
   }
   if (m === 'POST' && p[0] === 'items' && !p[1]) {
     if (!build(b.buildId)) return err(res, 404, 'Постройка не найдена');
     const resource = str(b.resource, 1, 60), needed = int(b.needed);
     if (!resource || !needed) return err(res, 400, 'Укажите ресурс и количество');
     const assignee = b.assignee && user(b.assignee) ? b.assignee : '';
+    if (assignee) addMember(build(b.buildId), assignee);
     D.items.push({ id: id(), buildId: b.buildId, resource: canonRes(resource), needed, assignee, gathered: 0, done: false, created: Date.now() });
     save(); return ok();
   }
   if (p[0] === 'items' && p[1]) {
     const i = item(p[1]);
     if (m === 'PATCH' && !p[2]) {
-      if ('assignee' in b) { if (b.assignee && !user(b.assignee)) return err(res, 400, 'Нет такого игрока'); i.assignee = b.assignee || ''; }
+      if ('assignee' in b) { if (b.assignee && !user(b.assignee)) return err(res, 400, 'Нет такого игрока'); i.assignee = b.assignee || ''; addMember(build(i.buildId), i.assignee); }
       if ('needed' in b) { const n = int(b.needed); if (!n) return err(res, 400, 'Плохое число'); i.needed = n; }
       if ('resource' in b) { const r = str(b.resource, 1, 60); if (!r) return err(res, 400, 'Название: до 60 символов'); i.resource = canonRes(r); }
       save(); return ok();
     }
     if (m === 'DELETE') { D.items = D.items.filter(x => x !== i); save(); return ok(); }
     if (m === 'POST' && p[2] === 'split') { const e = splitItem(i); if (e) return err(res, 400, e); save(); return ok(); }
+    if (m === 'POST' && p[2] === 'carve') {
+      const amount = int(b.amount); if (amount === null) return err(res, 400, 'Плохое число');
+      const assignee = b.assignee && user(b.assignee) ? b.assignee : '';
+      const e = carveItem(i, amount, assignee); if (e) return err(res, 400, e);
+      addMember(build(i.buildId), assignee); save(); return ok();
+    }
   }
   if (p[0] === 'players' && p[1]) {
     const x = user(p[1]); if (!x) return err(res, 404, 'Игрок не найден');
     if (m === 'DELETE') {
       if (x.admin) return err(res, 400, 'Админа удалить нельзя');
       for (const i of D.items) if (i.assignee === x.id) i.assignee = '';
+      for (const bl of D.builds) if (bl.members) bl.members = bl.members.filter(pid => pid !== x.id);
       D.users = D.users.filter(y => y !== x);
       for (const [k, s] of Object.entries(D.sessions)) if (s.uid === x.id) delete D.sessions[k];
       save(); return ok();
@@ -396,6 +506,7 @@ const server = http.createServer(async (req, res) => {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) console.error('ВНИМАНИЕ: нет dist/index.html — сайт не собран. Выполните `npm run build` (на Render: Build Command `npm ci && npm run build`).');
   await load();
   ensureAdmin();
+  migrateMembers();
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)

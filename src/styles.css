@@ -162,7 +162,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 /* ---------- resource table (build card) */
 .builds { display: grid; gap: 18px; }
 .rtable { --tools: 0px; margin-top: 12px; border: 2px solid var(--soft); font-size: 14px; }
-.rtable.admin { --tools: 72px; }
+.rtable.admin { --tools: 104px; }
 .rt-row { display: grid; grid-template-columns: minmax(0, 2.3fr) 78px minmax(156px, 1.5fr) 72px minmax(0, 1.5fr) 128px var(--tools); gap: 0 10px; align-items: center; padding: 4px 10px; min-height: 40px; border-top: 1px solid var(--soft); }
 .rt-row.rt-head { border-top: 0; min-height: 30px; font-size: 13px; font-weight: 500; color: var(--mut); background: light-dark(#f0f0ea, #1b1d1c); }
 .rt-row.group { cursor: pointer; }
@@ -211,6 +211,9 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .rt-fold:hover { color: var(--ink); background: var(--row); }
 @media (max-width: 1000px) {
   .rt-row { grid-template-columns: minmax(0, 1.7fr) 64px minmax(124px, 1fr) 64px minmax(0, 1.2fr) 112px var(--tools); gap: 0 8px; }
+  .rt-row.group .who-name, .rt-row.group .who .muted { display: none; }
+  .rtable.admin .rt-row { grid-template-columns: minmax(0, 1.8fr) 64px minmax(120px, 1fr) minmax(0, 0.9fr) 108px var(--tools); }
+  .rtable.admin .c-have { display: none; }
 }
 @media (max-width: 640px) {
   .rt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 8px; }
@@ -227,6 +230,22 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   .rt-row.share .c-prog { flex-basis: 45%; }
 }
 
+/* members, carve, undo toast */
+.members { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.members-label { font-size: 14px; color: var(--mut); margin-right: 2px; }
+.members .chip { padding-right: 4px; }
+.chip-x { border: 0; background: none; color: var(--mut); font-size: 16px; line-height: 1; padding: 0 4px; cursor: pointer; min-height: 22px; }
+.chip-x:hover { color: var(--red); }
+.chip-x.armed { background: var(--red); color: #fff; font-size: 12px; }
+.add-member { min-height: 30px; padding: 2px 6px; font-size: 14px; border-style: dashed; }
+.rt-row.carve { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 6px 40px; background: light-dark(#eef5ff, #18202b); border-top: 1px dashed var(--soft); font-size: 13.5px; }
+.rt-row.carve input { width: 70px; min-height: 30px; padding: 2px 6px; }
+.rt-row.carve select { min-height: 30px; padding: 2px 6px; font-size: 14px; }
+.carve-err { color: var(--red); font-size: 13px; }
+.ic.on { border-color: var(--gold); color: var(--gold); }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast-text { flex: 1; }
+
 /* ---------- my page, players */
 .hero { display: flex; gap: 16px; align-items: center; }
 .hero-text { flex: 1; }
@@ -240,7 +259,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 
 /* ---------- toasts */
 .toasts { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 20; width: min(92vw, 520px); pointer-events: none; }
-.toast { pointer-events: auto; font: 15px Rubik, system-ui, sans-serif; text-align: left; background: #1c1e1b; color: #fff; border: 3px solid var(--grass); padding: 10px 14px; cursor: pointer; box-shadow: 4px 4px 0 #0006; animation: pop .18s ease-out; }
+.toast { pointer-events: auto; font: 15px Rubik, system-ui, sans-serif; text-align: left; background: #1c1e1b; color: #fff; border: 3px solid var(--grass); padding: 8px 10px 8px 14px; cursor: pointer; box-shadow: 4px 4px 0 #0006; animation: pop .18s ease-out; }
 .toast.error { border-color: var(--red); }
 @keyframes pop { from { transform: translateY(8px); opacity: 0; } }
 
