@@ -36,7 +36,7 @@ export function BuildsPage() {
     <>
       {data.isAdmin && <NewBuildForm />}
       {builds.length ? (
-        <div className="grid">{builds.map(b => <BuildCard key={b.id} build={b} />)}</div>
+        <div className="builds">{builds.map(b => <BuildCard key={b.id} build={b} />)}</div>
       ) : (
         <Empty title="Построек пока нет">{data.isAdmin ? 'Создайте первую постройку выше.' : 'Админ ещё не добавил постройки.'}</Empty>
       )}

@@ -35,7 +35,7 @@ export function MyPage() {
       {active.length > 0 && (
         <section className="card">
           <h2>Нужно добыть</h2>
-          <ul className="list">{active.map(i => <ItemRow key={i.id} item={i} ctx="my" />)}</ul>
+          <ul className="list">{active.map(i => <ItemRow key={i.id} item={i} />)}</ul>
         </section>
       )}
 
@@ -54,7 +54,7 @@ export function MyPage() {
       {done.length > 0 && (
         <details className="card">
           <summary>Сдано ({done.length})</summary>
-          <ul className="list">{done.map(i => <ItemRow key={i.id} item={i} ctx="my" />)}</ul>
+          <ul className="list">{done.map(i => <ItemRow key={i.id} item={i} />)}</ul>
         </details>
       )}
 

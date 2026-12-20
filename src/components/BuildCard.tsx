@@ -3,9 +3,9 @@ import { Link } from 'react-router';
 import { addItem, autoAssign, deleteBuild, editBuild, perform } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
-import { byCreated, clampInt, isTemp, pct, plural, progressOf } from '../lib/game';
+import { clampInt, isTemp, pct, progressOf } from '../lib/game';
 import { RESOURCE_NAMES } from '../lib/resources';
-import { ItemRow } from './ItemRow';
+import { ResourceTable, resourceSummary } from './ResourceTable';
 import { Avatar, ConfirmButton, InlineEdit, ProgressBar } from './ui';
 
 function AddResourceForm({ buildId }: { buildId: string }) {
@@ -47,9 +47,8 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
   if (!data) return null;
   const temp = isTemp(build.id);
   const admin = data.isAdmin && !temp;
-  const items = data.items.filter(i => i.buildId === build.id).sort(byCreated);
+  const items = data.items.filter(i => i.buildId === build.id);
   const p = progressOf(items);
-  const done = items.filter(i => i.done).length;
   const free = items.filter(i => !data.ownerOf(i)).length;
   const perPlayer = data.players
     .map(pl => ({ pl, its: items.filter(i => data.ownerOf(i) === pl.id) }))
@@ -79,7 +78,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
       </div>
       <ProgressBar value={p} label={`Готовность: ${build.name}`} />
       <p className="muted small meta">
-        {items.length} {plural(items.length, ['ресурс', 'ресурса', 'ресурсов'])} · сдано {done} · свободно {free}
+        {resourceSummary(items)}{free > 0 && <> · свободных долей {free}</>}
         {admin && linked && <> · <Link to={`/builds/${build.id}`}>открыть</Link></>}
       </p>
       {perPlayer.length > 0 && (
@@ -90,7 +89,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         </div>
       )}
       {items.length ? (
-        <ul className="list">{items.map(i => <ItemRow key={i.id} item={i} ctx="build" />)}</ul>
+        <ResourceTable items={items} />
       ) : (
         <p className="muted">{admin ? 'Добавьте нужные ресурсы ниже.' : 'Ресурсы ещё не добавлены.'}</p>
       )}
