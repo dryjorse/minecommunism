@@ -1,0 +1,24 @@
+# Render Blueprint: one free web service (page + API). Data lives in a free Neon Postgres.
+services:
+  - type: web
+    name: minecraft-checklist
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/state
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_NICK
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: INVITE_CODE
+        sync: false

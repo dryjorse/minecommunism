@@ -1,0 +1,14 @@
+services:
+  checklist:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    ports:
+      - "${PUBLIC_PORT:-3000}:3000"
+    volumes:
+      - checklist-data:/data
+
+volumes:
+  checklist-data:

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Чек-лист построек</title>
+<meta name="description" content="Общий чек-лист построек сервера Minecraft: кто какие ресурсы добывает и сколько уже собрано.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap toprow">
+    <div>
+      <h1>Чек-лист построек</h1>
+      <p class="sub">Кто что добывает для общих построек на сервере</p>
+    </div>
+    <div class="me" id="meBox">Подключаюсь…</div>
+  </div>
+  <nav class="wrap tabs" aria-label="Разделы">
+    <a href="#my">Мои задания</a><a href="#builds">Постройки</a><a href="#players">Игроки</a>
+  </nav>
+</header>
+<div class="dirt" aria-hidden="true"></div>
+
+<main class="wrap">
+  <p id="msg" class="muted">Загружаю данные сервера…</p>
+
+  <section id="v-my" hidden>
+    <form class="card auth" id="authForm" hidden>
+      <div class="seg" role="tablist" aria-label="Вход или регистрация">
+        <button type="button" class="segb on" data-mode="login" role="tab" aria-selected="true">Вход</button>
+        <button type="button" class="segb" data-mode="register" role="tab" aria-selected="false">Регистрация</button>
+      </div>
+      <h2 id="authTitle">Войдите, чтобы отмечаться</h2>
+      <p class="muted" id="authHint">Смотреть постройки можно и без входа.</p>
+      <label for="aName">Ник в Minecraft</label>
+      <input id="aName" name="name" required maxlength="32" autocomplete="username">
+      <label for="aPass">Пароль</label>
+      <input id="aPass" name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password">
+      <div id="inviteRow" hidden>
+        <label for="aInvite">Код приглашения от админа</label>
+        <input id="aInvite" name="invite" maxlength="64" autocomplete="off">
+      </div>
+      <button class="btn go" id="authBtn">Войти</button>
+    </form>
+    <div id="myBox" class="dyn"></div>
+    <details class="card pwbox" id="pwBox" hidden>
+      <summary>Сменить пароль</summary>
+      <form class="row" id="pwForm">
+        <label class="sr" for="pwOld">Старый пароль</label>
+        <input id="pwOld" name="old" type="password" placeholder="Старый пароль" required autocomplete="current-password">
+        <label class="sr" for="pwNew">Новый пароль</label>
+        <input id="pwNew" name="new" type="password" placeholder="Новый пароль" required minlength="6" autocomplete="new-password">
+        <button class="btn go">Сохранить</button>
+      </form>
+    </details>
+  </section>
+
+  <section id="v-builds" hidden>
+    <div class="stack">
+      <form class="card row" id="addBuild" hidden>
+        <label class="sr" for="bName">Название постройки</label>
+        <input id="bName" name="name" placeholder="Новая постройка, напр. Ферма железа" required maxlength="80">
+        <label class="sr" for="bDesc">Описание</label>
+        <input id="bDesc" name="desc" placeholder="Где и что (необязательно)" maxlength="160">
+        <button class="btn go">Добавить постройку</button>
+      </form>
+    </div>
+    <div id="buildList" class="grid dyn"></div>
+  </section>
+
+  <section id="v-players" hidden>
+    <p class="muted" style="margin-top:0">Игрок появляется здесь после регистрации на вкладке «Мои задания».</p>
+    <div id="playerList" class="grid dyn"></div>
+  </section>
+
+  <p class="note">Постройки и распределение меняет только админ. Игроки отмечают свой прогресс сами. Смотреть может любой, у кого есть ссылка.</p>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<datalist id="resList"></datalist>
+<script src="res.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
