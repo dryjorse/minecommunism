@@ -3,7 +3,7 @@ import { tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
 import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
-import type { ActionResult, AppState, Build, Item, Colony } from './types';
+import type { ActionResult, AppState, Build, Item, Colony, Recipe } from './types';
 
 const enc = encodeURIComponent;
 const post = (url: string, body?: unknown) => () => request<ActionResult>('POST', url, body);
@@ -52,11 +52,11 @@ export const changePassword = (oldPassword: string, newPassword: string) =>
   runAction(post('/api/password', { oldPassword, newPassword }));
 
 // ---------- builds (admin)
-export function addBuild(name: string, desc: string) {
-  const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now(), members: [] };
-  return runAction(post('/api/builds', { name, desc }), s => ({ ...s, builds: [...s.builds, b] }));
+export function addBuild(name: string, desc: string, colonyId: string) {
+  const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now(), members: [], colonyId, goals: [], craft: { steps: [], roots: [], stale: false } };
+  return runAction(post('/api/builds', { name, desc, colonyId }), s => ({ ...s, builds: [...s.builds, b] }));
 }
-export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc'>>) =>
+export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc' | 'colonyId'>>) =>
   runAction(patch(`/api/builds/${enc(id)}`, p), s => mapBuild(s, id, b => ({ ...b, ...p })));
 export const deleteBuild = (id: string) =>
   runAction(del(`/api/builds/${enc(id)}`), s => ({
@@ -78,6 +78,14 @@ export const removeMember = (buildId: string, playerId: string) =>
   }));
 export const carveItem = (id: string, amount: number, assignee: string) =>
   runAction(post(`/api/items/${enc(id)}/carve`, { amount, assignee }));
+
+// ---------- crafting: the server does the maths, so nothing is guessed on screen first
+export const addGoal = (buildId: string, name: string, qty: number) => runAction(post(`/api/builds/${enc(buildId)}/goals`, { name, qty }));
+export const editGoal = (buildId: string, goalId: string, qty: number) => runAction(patch(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`, { qty }));
+export const deleteGoal = (buildId: string, goalId: string) => runAction(del(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`));
+export const recalcBuild = (buildId: string) => runAction(post(`/api/builds/${enc(buildId)}/recalc`));
+export const saveRecipe = (r: Omit<Recipe, 'id'>, id?: string) => runAction(id ? patch(`/api/recipes/${enc(id)}`, r) : post('/api/recipes', r));
+export const deleteRecipe = (id: string) => runAction(del(`/api/recipes/${enc(id)}`), s => ({ ...s, recipes: s.recipes.filter(r => r.id !== id) }));
 
 // ---------- items
 export function addItem(p: { buildId: string; resource: string; needed: number; assignee: string }) {
@@ -168,12 +176,12 @@ export const resetPassword = (id: string, password: string) =>
 
 // ---------- colonies
 const mapColonies = (s: AppState, f: (c: Colony) => Colony): AppState => ({ ...s, colonies: s.colonies.map(f) });
-const without = (c: Colony, pid: string): Colony => (c.members.includes(pid) ? { ...c, members: c.members.filter(m => m !== pid) } : c);
+const without = (c: Colony, pid: string): Colony => (c.members.includes(pid) ? { ...c, owner: c.owner === pid ? '' : c.owner, members: c.members.filter(m => m !== pid) } : c);
 
 /** The server picks the colony; no optimistic guess, the roulette shows the answer. */
 export const spinColony = () => runAction(post('/api/colonies/spin'));
 export const addColony = (name: string, color: string) => runAction(post('/api/colonies', { name, color }));
-export const editColony = (id: string, p: Partial<Pick<Colony, 'name' | 'color'>>) =>
+export const editColony = (id: string, p: Partial<Pick<Colony, 'name' | 'color' | 'owner'>>) =>
   runAction(patch(`/api/colonies/${enc(id)}`, p), s => mapColonies(s, c => (c.id === id ? { ...c, ...p } : c)));
 export const deleteColony = (id: string) =>
   runAction(del(`/api/colonies/${enc(id)}`), s => ({ ...s, colonies: s.colonies.filter(c => c.id !== id) }));
@@ -186,6 +194,6 @@ export const moveToColony = (playerId: string, colonyId: string) =>
   );
 export const resetColonyPlayer = (playerId: string) =>
   runAction(post('/api/colonies/reset', { playerId }), s => mapColonies(s, c => without(c, playerId)));
-export const resetColonies = () => runAction(post('/api/colonies/reset', {}), s => mapColonies(s, c => ({ ...c, members: [] })));
+export const resetColonies = () => runAction(post('/api/colonies/reset', {}), s => mapColonies(s, c => ({ ...c, owner: '', members: [] })));
 export const undoColonies = (token: string) => runAction(post('/api/colonies/undo', { token }));
 export const fillColonies = () => runAction(post('/api/colonies/fill'));

@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const RES = require('./shared/resources.json');
+const START_RECIPES = require('./shared/recipes.json');
+const { key: resKey, findCycle, breakdown } = require('./shared/crafting.js');
 
 const PORT = +process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -105,7 +107,13 @@ function preset(n) {
   return RES.find(r => lc(r[0]) === s) || RES.filter(r => s.startsWith(lc(r[0]))).sort((a, b) => b[0].length - a[0].length)[0];
 }
 const weight = n => (preset(n) || [0, 0, 1.5])[2];
-const canonRes = n => { const p = RES.find(r => lc(r[0]) === lc(n)); return p ? p[0] : n; };
+// one spelling per thing: the preset's, else the one used in recipes
+function canonRes(n) {
+  const k = resKey(n), p = RES.find(r => resKey(r[0]) === k);
+  if (p) return p[0];
+  for (const r of D.recipes) for (const x of [r, ...r.from]) if (resKey(x.name) === k) return x.name;
+  return n;
+}
 
 function hashPass(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -186,19 +194,97 @@ function publicState(u) {
     v: D.v,
     me: u ? { id: u.id, name: u.name, admin: !!u.admin } : null,
     invite: !!INVITE,
-    builds: D.builds,
-    items: D.items,
+    ...visibleTo(u),
     colonies: D.colonies,
+    recipes: D.recipes,
     players: D.users.map(x => ({ id: x.id, name: x.name, admin: !!x.admin, created: x.created }))
   };
+}
+
+// ---------- who sees and manages what
+// A build with a colonyId is secret: only that colony and the admin get it. Without one it is shared by everyone signed in.
+// Every endpoint that touches a build or a share must go through canSee / canManage.
+const inColony = (bl, pid) => !bl.colonyId || !!colony(bl.colonyId)?.members.includes(pid);
+const canSee = (u, bl) => !!u && !!bl && (!!u.admin || inColony(bl, u.id));
+const canManage = (u, bl) => !!u && !!bl && (!!u.admin || (!!bl.colonyId && colony(bl.colonyId)?.owner === u.id));
+/** may this player hold shares of the build */
+const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
+function visibleTo(u) {
+  const builds = D.builds.filter(bl => canSee(u, bl)), ids = new Set(builds.map(bl => bl.id));
+  return {
+    builds: builds.map(({ craftRoots, ...bl }) => {
+      const craft = breakdown(D.recipes, bl.goals);
+      return { ...bl, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
+    }),
+    items: D.items.filter(i => ids.has(i.buildId))
+  };
+}
+
+// ---------- things to craft: bl.goals are what the build needs, shares marked `craft` are the raw resources for them
+const rootsSig = roots => JSON.stringify(roots.map(r => [resKey(r.name), r.qty]).sort());
+const MAX_NEED = 1e7;
+function goalsError(goals) {
+  return breakdown(D.recipes, goals).roots.some(r => r.qty > MAX_NEED) ? 'Слишком большое количество' : null;
+}
+/** Bring raw shares in line with the goals. Grows as a free share; shrinks free and untouched ones first, never below what is gathered. */
+function syncCraft(bl) {
+  const { roots } = breakdown(D.recipes, bl.goals);
+  const want = new Map(roots.map(r => [resKey(r.name), r]));
+  const mine = D.items.filter(i => i.buildId === bl.id && i.craft);
+  for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))])) {
+    const its = mine.filter(i => resKey(i.resource) === k);
+    let diff = (want.get(k)?.qty || 0) - its.reduce((a, i) => a + i.needed, 0);
+    if (diff > 0) {
+      const free = its.find(i => !i.assignee && !i.done);
+      if (free) free.needed += diff;
+      else D.items.push({ id: id(), buildId: bl.id, resource: canonRes(want.get(k).name), needed: diff, assignee: '', gathered: 0, done: false, craft: true, created: Date.now() });
+      continue;
+    }
+    const rank = i => (i.gathered ? 2 : 0) + (i.assignee ? 1 : 0);
+    for (const i of its.filter(i => !i.done).sort((a, b) => rank(a) - rank(b) || b.created - a.created)) {
+      if (diff >= 0) break;
+      const cut = Math.min(-diff, Math.max(0, i.needed - i.gathered));
+      i.needed -= cut; diff += cut;
+    }
+  }
+  D.items = D.items.filter(i => !(i.buildId === bl.id && i.craft && i.needed <= 0));
+  bl.craftRoots = rootsSig(roots);
+  dropUndo(bl.id);
+}
+/** Checks a recipe from the request; returns { error } or { name, out, from }. */
+function readRecipe(b, self) {
+  const name = str(b.name, 1, 60), out = int(b.out, 6400);
+  if (!name) return { error: 'Название: до 60 символов' };
+  if (!out) return { error: 'Сколько штук выходит: от 1' };
+  if (!Array.isArray(b.from) || !b.from.length || b.from.length > 9) return { error: 'Нужно от 1 до 9 ингредиентов' };
+  const from = [];
+  for (const f of b.from) {
+    const n = str(f?.name, 1, 60), qty = int(f?.qty, 6400);
+    if (!n || !qty) return { error: 'У каждого ингредиента нужны название и количество' };
+    const same = from.find(x => resKey(x.name) === resKey(n));
+    if (same) same.qty += qty; else from.push({ name: canonRes(n), qty });
+  }
+  const others = D.recipes.filter(r => r !== self);
+  if (others.some(r => resKey(r.name) === resKey(name))) return { error: 'Рецепт этой вещи уже есть' };
+  const rec = { name: canonRes(name), out, from };
+  const loop = findCycle([...others, rec], rec.name);
+  if (loop) return { error: 'Рецепты идут по кругу: ' + loop.join(' → ') };
+  return rec;
 }
 
 // ---------- domain actions
 const STACK = 64;
 const players = () => D.users.filter(u => !u.admin).map(u => u.id);
-const membersOf = bl => (bl.members || []).filter(pid => user(pid));
+const membersOf = bl => (bl.members || []).filter(pid => eligible(bl, pid));
 function addMember(bl, pid) {
   if (pid && user(pid) && !(bl.members || []).includes(pid)) bl.members = [...(bl.members || []), pid];
+}
+// fields added after the first release
+function migrateData() {
+  if (!Array.isArray(D.colonies)) D.colonies = [];
+  if (!Array.isArray(D.recipes)) D.recipes = START_RECIPES.map(r => ({ id: id(), ...structuredClone(r) }));
+  for (const c of D.colonies) c.owner ??= '';
+  for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; }
 }
 // builds made before member lists existed: every player except the admin, plus anyone who already has a share there
 function migrateMembers() {
@@ -235,8 +321,8 @@ function distribute(bl, mode) {
   }
   const pools = new Map();
   for (const i of pooled) {
-    const k = lc(i.resource);
-    const p = pools.get(k) || { resource: i.resource, amount: 0, created: i.created };
+    const k = (i.craft ? '+' : '-') + lc(i.resource);
+    const p = pools.get(k) || { resource: i.resource, craft: !!i.craft, amount: 0, created: i.created };
     p.amount += i.needed; p.created = Math.min(p.created, i.created); pools.set(k, p);
   }
   D.items = D.items.filter(i => !pooled.includes(i));
@@ -249,7 +335,7 @@ function distribute(bl, mode) {
     }
     let k = 0;
     for (const [pid, amount] of got) {
-      D.items.push({ id: id(), buildId: bl.id, resource: p.resource, needed: amount, assignee: pid, gathered: 0, done: false, created: p.created + k++ / 100 });
+      D.items.push({ id: id(), buildId: bl.id, resource: p.resource, needed: amount, assignee: pid, gathered: 0, done: false, craft: p.craft, created: p.created + k++ / 100 });
       shares++;
     }
   }
@@ -266,7 +352,7 @@ function splitItem(i) {
   let g = i.gathered;
   ps.forEach((p, j) => {
     const take = Math.min(g, parts[j]); g -= take;
-    const d = { buildId: i.buildId, resource: i.resource, needed: parts[j], assignee: p.id, gathered: take, done: false, created: i.created + j / 10 };
+    const d = { buildId: i.buildId, resource: i.resource, needed: parts[j], assignee: p.id, gathered: take, done: false, craft: !!i.craft, created: i.created + j / 10 };
     if (j === 0) Object.assign(i, d); else D.items.push({ id: id(), ...d });
   });
   return null;
@@ -276,7 +362,7 @@ function carveItem(i, amount, assignee) {
   if (i.done) return 'Доля уже сдана';
   if (!(amount >= 1 && amount < i.needed)) return `Можно отделить от 1 до ${i.needed - 1} шт.`;
   const keep = i.needed - amount, kept = Math.min(i.gathered, keep);
-  D.items.push({ id: id(), buildId: i.buildId, resource: i.resource, needed: amount, assignee, gathered: i.gathered - kept, done: false, created: i.created + 0.01 });
+  D.items.push({ id: id(), buildId: i.buildId, resource: i.resource, needed: amount, assignee, gathered: i.gathered - kept, done: false, craft: !!i.craft, created: i.created + 0.01 });
   i.needed = keep; i.gathered = kept;
   return null;
 }
@@ -286,7 +372,20 @@ function carveItem(i, amount, assignee) {
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const colony = cid => D.colonies.find(c => c.id === cid);
 const colonyOfPlayer = pid => D.colonies.find(c => c.members.includes(pid));
-function leaveColonies(pid) { for (const c of D.colonies) c.members = c.members.filter(x => x !== pid); }
+/** Out of the colony: no longer its owner or in its builds; shares not handed in become free. */
+function leaveColonies(pid) {
+  for (const c of D.colonies) {
+    if (!c.members.includes(pid)) continue;
+    c.members = c.members.filter(x => x !== pid);
+    if (c.owner === pid) c.owner = '';
+    for (const bl of D.builds) if (bl.colonyId === c.id) dropOutsiders(bl);
+  }
+}
+function dropOutsiders(bl) {
+  bl.members = (bl.members || []).filter(pid => eligible(bl, pid));
+  for (const i of D.items) if (i.buildId === bl.id && i.assignee && !i.done && !eligible(bl, i.assignee)) i.assignee = '';
+  dropUndo(bl.id); // an old snapshot would hand shares back to someone who left
+}
 function placeInSmallest(pid) {
   const min = Math.min(...D.colonies.map(c => c.members.length));
   const pick = D.colonies.filter(c => c.members.length === min);
@@ -294,11 +393,12 @@ function placeInSmallest(pid) {
   c.members.push(pid);
   return c;
 }
-let colonyUndo = null; // { token, t, members: {colonyId: [...]} }
+let colonyUndo = null; // { token, t, colonies: [{ id, owner, members }], builds: [{ id, members }], shares: { itemId: playerId } }
 
 // undo for big admin actions: a snapshot of the build's shares and members, kept in memory for a short while
 const UNDO_MS = 20e3; // the toast shows 15 s; a little slack for slow networks
 const undos = new Map();
+function dropUndo(bid) { for (const [k, u] of undos) if (u.bid === bid) undos.delete(k); }
 function snapshot(bl) {
   const token = crypto.randomBytes(8).toString('hex');
   undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
@@ -375,16 +475,18 @@ async function api(req, res, url) {
 
   // --- player actions
   if (p[0] === 'items' && p[1]) {
-    const i = item(p[1]); if (!i) return err(res, 404, 'Ресурс не найден');
+    const i = item(p[1]), bl = i && build(i.buildId);
+    if (!canSee(u, bl)) return err(res, 404, 'Ресурс не найден');
     if (m === 'PATCH' && p[2] === 'progress') {
-      if (!(u.admin || i.assignee === u.id)) return err(res, 403, 'Это не ваше задание');
+      if (!(canManage(u, bl) || i.assignee === u.id)) return err(res, 403, 'Это не ваше задание');
       if ('gathered' in b) { const g = int(b.gathered); if (g === null) return err(res, 400, 'Плохое число'); i.gathered = g; }
       if ('done' in b) { i.done = !!b.done; if (i.done && i.gathered < i.needed) i.gathered = i.needed; }
       save(); return ok();
     }
     if (m === 'POST' && p[2] === 'take') {
       if (i.assignee) return err(res, 409, 'Этот ресурс уже кто-то взял');
-      i.assignee = u.id; addMember(build(i.buildId), u.id); save(); return ok();
+      if (!eligible(bl, u.id)) return err(res, 403, 'Вы не в этой колонии');
+      i.assignee = u.id; addMember(bl, u.id); save(); return ok();
     }
   }
 
@@ -395,18 +497,28 @@ async function api(req, res, url) {
     save(); return ok({ colony: c.id });
   }
 
-  // --- admin only below
-  if (!u.admin) return err(res, 403, 'Это может только админ');
-
+  // --- builds and shares: the admin, or the colony's owner for its own builds
   if (m === 'POST' && p[0] === 'builds' && !p[1]) {
+    const c = u.admin ? (b.colonyId ? colony(b.colonyId) : null) : D.colonies.find(x => x.owner === u.id);
+    if (u.admin && b.colonyId && !c) return err(res, 404, 'Колония не найдена');
+    if (!u.admin && !c) return err(res, 403, 'Постройки создаёт админ или владелец колонии');
     const name = str(b.name, 1, 80); if (!name) return err(res, 400, 'Название: до 80 символов');
     const desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
-    const nb = { id: id(), name, desc, created: Date.now(), members: players() };
+    const nb = { id: id(), name, desc, created: Date.now(), colonyId: c ? c.id : '', members: c ? [...c.members] : players(), goals: [], craftRoots: '[]' };
     D.builds.push(nb); save(); return ok({ created: nb.id });
   }
   if (p[0] === 'builds' && p[1]) {
-    const bl = build(p[1]); if (!bl) return err(res, 404, 'Постройка не найдена');
+    const bl = build(p[1]);
+    if (!canSee(u, bl)) return err(res, 404, 'Постройка не найдена');
+    if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
     if (m === 'PATCH' && !p[2]) {
+      if ('colonyId' in b && (b.colonyId || '') !== bl.colonyId) {
+        if (!u.admin) return err(res, 403, 'Передать постройку может только админ');
+        const c = b.colonyId ? colony(b.colonyId) : null; if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
+        bl.colonyId = c ? c.id : '';
+        dropOutsiders(bl);
+        if (c && !bl.members.length) bl.members = [...c.members];
+      }
       if ('name' in b) { const name = str(b.name, 1, 80); if (!name) return err(res, 400, 'Название: до 80 символов'); bl.name = name; }
       if ('desc' in b) bl.desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
       save(); return ok();
@@ -420,8 +532,28 @@ async function api(req, res, url) {
       save(); return ok({ assigned: r.assigned, undo: token });
     }
     if (m === 'POST' && p[2] === 'members' && !p[3]) {
-      const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Нет такого игрока');
+      const pid = String(b.playerId || ''); if (!eligible(bl, pid)) return err(res, 400, 'Этого игрока нет в колонии');
       addMember(bl, pid); save(); return ok();
+    }
+    if (p[2] === 'goals') {
+      const g = p[3] ? bl.goals.find(x => x.id === p[3]) : null;
+      if (p[3] && !g) return err(res, 404, 'Вещь не найдена');
+      let goals = null;
+      if (m === 'DELETE' && g) goals = bl.goals.filter(x => x !== g);
+      else if ((m === 'POST' && !g) || (m === 'PATCH' && g)) {
+        const qty = int(b.qty), name = g ? g.name : str(b.name, 1, 60);
+        if (!qty || !name) return err(res, 400, 'Укажите вещь и количество');
+        const same = g || bl.goals.find(x => resKey(x.name) === resKey(name));
+        goals = same
+          ? bl.goals.map(x => (x === same ? { ...x, qty: g ? qty : x.qty + qty } : x))
+          : [...bl.goals, { id: id(), name: canonRes(name), qty }];
+        const e = goalsError(goals); if (e) return err(res, 400, e);
+      }
+      if (goals) { bl.goals = goals; syncCraft(bl); save(); return ok(); }
+    }
+    if (m === 'POST' && p[2] === 'recalc') {
+      const e = goalsError(bl.goals); if (e) return err(res, 400, e);
+      syncCraft(bl); save(); return ok();
     }
     if (m === 'DELETE' && p[2] === 'members' && p[3]) {
       const pid = p[3];
@@ -437,29 +569,46 @@ async function api(req, res, url) {
     }
   }
   if (m === 'POST' && p[0] === 'items' && !p[1]) {
-    if (!build(b.buildId)) return err(res, 404, 'Постройка не найдена');
+    const bl = build(b.buildId);
+    if (!canSee(u, bl)) return err(res, 404, 'Постройка не найдена');
+    if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
     const resource = str(b.resource, 1, 60), needed = int(b.needed);
     if (!resource || !needed) return err(res, 400, 'Укажите ресурс и количество');
-    const assignee = b.assignee && user(b.assignee) ? b.assignee : '';
-    if (assignee) addMember(build(b.buildId), assignee);
+    const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
+    if (assignee) addMember(bl, assignee);
     D.items.push({ id: id(), buildId: b.buildId, resource: canonRes(resource), needed, assignee, gathered: 0, done: false, created: Date.now() });
     save(); return ok();
   }
   if (p[0] === 'items' && p[1]) {
-    const i = item(p[1]);
+    const i = item(p[1]), bl = build(i.buildId); // seen by u: checked above
+    if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
     if (m === 'PATCH' && !p[2]) {
-      if ('assignee' in b) { if (b.assignee && !user(b.assignee)) return err(res, 400, 'Нет такого игрока'); i.assignee = b.assignee || ''; addMember(build(i.buildId), i.assignee); }
+      if ('assignee' in b) { if (b.assignee && !eligible(bl, b.assignee)) return err(res, 400, 'Этого игрока нет в колонии'); i.assignee = b.assignee || ''; addMember(bl, i.assignee); }
       if ('needed' in b) { const n = int(b.needed); if (!n) return err(res, 400, 'Плохое число'); i.needed = n; }
       if ('resource' in b) { const r = str(b.resource, 1, 60); if (!r) return err(res, 400, 'Название: до 60 символов'); i.resource = canonRes(r); }
       save(); return ok();
     }
-    if (m === 'DELETE') { D.items = D.items.filter(x => x !== i); save(); return ok(); }
+    if (m === 'DELETE' && !p[2]) { D.items = D.items.filter(x => x !== i); save(); return ok(); }
     if (m === 'POST' && p[2] === 'split') { const e = splitItem(i); if (e) return err(res, 400, e); save(); return ok(); }
     if (m === 'POST' && p[2] === 'carve') {
       const amount = int(b.amount); if (amount === null) return err(res, 400, 'Плохое число');
-      const assignee = b.assignee && user(b.assignee) ? b.assignee : '';
+      const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
       const e = carveItem(i, amount, assignee); if (e) return err(res, 400, e);
-      addMember(build(i.buildId), assignee); save(); return ok();
+      addMember(bl, assignee); save(); return ok();
+    }
+  }
+
+  // --- admin only below
+  if (!u.admin) return err(res, 403, 'Это может только админ');
+
+  if (p[0] === 'recipes') {
+    const r = p[1] ? D.recipes.find(x => x.id === p[1]) : null;
+    if (p[1] && !r) return err(res, 404, 'Рецепт не найден');
+    if (m === 'DELETE' && r) { D.recipes = D.recipes.filter(x => x !== r); save(); return ok(); }
+    if ((m === 'POST' && !r) || (m === 'PATCH' && r)) {
+      const x = readRecipe(b, r); if (x.error) return err(res, 400, x.error);
+      if (r) Object.assign(r, x); else D.recipes.push({ id: id(), ...x });
+      save(); return ok();
     }
   }
   if (p[0] === 'colonies') {
@@ -467,19 +616,26 @@ async function api(req, res, url) {
       const name = str(b.name, 1, 40); if (!name) return err(res, 400, 'Название: 1–40 символов');
       if (D.colonies.some(c => lc(c.name) === lc(name))) return err(res, 409, 'Такая колония уже есть');
       const color = COLOR_RE.test(b.color || '') ? b.color : '#5b8c32';
-      const c = { id: id(), name, color, created: Date.now(), members: [] };
+      const c = { id: id(), name, color, created: Date.now(), owner: '', members: [] };
       D.colonies.push(c); save(); return ok({ created: c.id });
     }
     if (m === 'POST' && p[1] === 'move') {
       const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Нет такого игрока');
       const c = b.colonyId ? colony(b.colonyId) : null; if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
+      if (c && c.members.includes(pid)) return ok();
       leaveColonies(pid); if (c) c.members.push(pid); save(); return ok();
     }
     if (m === 'POST' && p[1] === 'reset') {
       if (b.playerId) { leaveColonies(String(b.playerId)); save(); return ok(); }
       const token = crypto.randomBytes(8).toString('hex');
-      colonyUndo = { token, t: Date.now(), members: Object.fromEntries(D.colonies.map(c => [c.id, [...c.members]])) };
-      for (const c of D.colonies) c.members = [];
+      const secret = D.builds.filter(bl => bl.colonyId), ids = new Set(secret.map(bl => bl.id));
+      colonyUndo = {
+        token, t: Date.now(),
+        colonies: D.colonies.map(c => ({ id: c.id, owner: c.owner, members: [...c.members] })),
+        builds: secret.map(bl => ({ id: bl.id, colonyId: bl.colonyId, members: [...bl.members] })),
+        shares: Object.fromEntries(D.items.filter(i => ids.has(i.buildId) && i.assignee && !i.done).map(i => [i.id, i.assignee]))
+      };
+      for (const pid of D.colonies.flatMap(c => c.members)) leaveColonies(pid);
       save(); return ok({ undo: token });
     }
     if (m === 'POST' && p[1] === 'undo') {
@@ -487,7 +643,16 @@ async function api(req, res, url) {
       if (!un || un.token !== b.token || Date.now() - un.t > UNDO_MS) return err(res, 409, 'Отменить уже нельзя');
       colonyUndo = null;
       // put back everyone who was placed, unless they have spun into a colony again in the meantime
-      for (const c of D.colonies) for (const pid of un.members[c.id] || []) if (user(pid) && !colonyOfPlayer(pid)) c.members.push(pid);
+      for (const old of un.colonies) {
+        const c = colony(old.id); if (!c) continue;
+        for (const pid of old.members) if (user(pid) && !colonyOfPlayer(pid)) c.members.push(pid);
+        if (!c.owner && c.members.includes(old.owner)) c.owner = old.owner;
+      }
+      for (const old of un.builds) {
+        const bl = build(old.id);
+        if (bl && bl.colonyId === old.colonyId) for (const pid of old.members) if (eligible(bl, pid)) addMember(bl, pid);
+      }
+      for (const i of D.items) { const pid = un.shares[i.id]; if (pid && !i.assignee && eligible(build(i.buildId), pid)) i.assignee = pid; }
       save(); return ok();
     }
     if (m === 'POST' && p[1] === 'fill') {
@@ -505,9 +670,14 @@ async function api(req, res, url) {
         c.name = name;
       }
       if ('color' in b) { if (!COLOR_RE.test(b.color || '')) return err(res, 400, 'Плохой цвет'); c.color = b.color; }
+      if ('owner' in b) { if (b.owner && !c.members.includes(b.owner)) return err(res, 400, 'Владелец должен быть из этой колонии'); c.owner = b.owner || ''; }
       save(); return ok();
     }
-    if (m === 'DELETE' && !p[2]) { D.colonies = D.colonies.filter(x => x !== c); save(); return ok(); }
+    if (m === 'DELETE' && !p[2]) {
+      // its builds would have nobody to belong to; making them shared would give away the secret
+      if (D.builds.some(bl => bl.colonyId === c.id)) return err(res, 409, 'У колонии есть постройки. Сначала удалите их или передайте другой колонии.');
+      D.colonies = D.colonies.filter(x => x !== c); save(); return ok();
+    }
   }
   if (p[0] === 'players' && p[1]) {
     const x = user(p[1]); if (!x) return err(res, 404, 'Игрок не найден');
@@ -577,9 +747,9 @@ const server = http.createServer(async (req, res) => {
 (async () => {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) console.error('ВНИМАНИЕ: нет dist/index.html — сайт не собран. Выполните `npm run build` (на Render: Build Command `npm ci && npm run build`).');
   await load();
+  migrateData();
   ensureAdmin();
   migrateMembers();
-  if (!Array.isArray(D.colonies)) D.colonies = [];
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)

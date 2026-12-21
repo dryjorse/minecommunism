@@ -1,42 +1,49 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { addItem, deleteBuild, distribute, editBuild, perform, withUndo } from '../api/actions';
+import { addGoal, addItem, deleteBuild, distribute, editBuild, perform, withUndo } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
 import { clampInt, isTemp, pct, progressOf } from '../lib/game';
 import { RESOURCE_NAMES } from '../lib/resources';
+import { BuildGoals } from './BuildGoals';
 import { ResourceTable, resourceSummary } from './ResourceTable';
 import { Members, PlayerOptions } from './Members';
 import { ConfirmButton, InlineEdit, ProgressBar } from './ui';
 
 function AddResourceForm({ buildId }: { buildId: string }) {
+  const { data: d } = useData();
   const nameRef = useRef<HTMLInputElement>(null);
   const [resource, setResource] = useState('');
   const [qty, setQty] = useState('1');
   const [unit, setUnit] = useState('64');
   const [assignee, setAssignee] = useState('');
+  const norm = (s: string) => s.trim().toLowerCase().replace(/ё/g, 'е');
+  const recipe = d?.recipes.find(r => norm(r.name) === norm(resource));
+  const names = [...new Set([...RESOURCE_NAMES, ...(d?.recipes ?? []).flatMap(r => [r.name, ...r.from.map(f => f.name)])])].sort();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const needed = clampInt(qty) * Number(unit);
     if (!resource.trim() || !needed) return;
-    void perform(addItem({ buildId, resource: resource.trim(), needed, assignee }));
+    if (recipe) void perform(addGoal(buildId, recipe.name, needed), `${recipe.name}: сырьё посчитано`);
+    else void perform(addItem({ buildId, resource: resource.trim(), needed, assignee }));
     setResource('');
     nameRef.current?.focus();
   };
   return (
     <form className="row addres" onSubmit={submit}>
-      <input ref={nameRef} list="res-list" placeholder="Ресурс, напр. Булыжник" required maxLength={60} aria-label="Ресурс" value={resource} onChange={e => setResource(e.target.value)} />
+      <input ref={nameRef} list="res-list" placeholder="Вещь или ресурс, напр. Верстак" required maxLength={60} aria-label="Ресурс" value={resource} onChange={e => setResource(e.target.value)} />
       <input type="number" min={1} required aria-label="Количество" value={qty} onChange={e => setQty(e.target.value)} />
       <select aria-label="Единица" value={unit} onChange={e => setUnit(e.target.value)}>
         <option value="64">стаков</option>
         <option value="1">шт.</option>
       </select>
-      <select aria-label="Кто добывает" value={assignee} onChange={e => setAssignee(e.target.value)}>
+      <select aria-label="Кто добывает" disabled={!!recipe} value={recipe ? '' : assignee} onChange={e => setAssignee(e.target.value)}>
         <option value="">— никто —</option>
         <PlayerOptions buildId={buildId} />
       </select>
       <button className="btn go">Добавить</button>
-      <datalist id="res-list">{RESOURCE_NAMES.map(n => <option key={n} value={n} />)}</datalist>
+      <datalist id="res-list">{names.map(n => <option key={n} value={n} />)}</datalist>
+      {recipe && <span className="muted small addres-hint">Есть рецепт: в таблицу попадёт сырьё, а не сама вещь.</span>}
     </form>
   );
 }
@@ -46,7 +53,8 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
   const [assigning, setAssigning] = useState(false);
   if (!data) return null;
   const temp = isTemp(build.id);
-  const admin = data.isAdmin && !temp;
+  const admin = data.canManage(build.id) && !temp;
+  const colony = data.colonyById.get(build.colonyId);
   const items = data.items.filter(i => i.buildId === build.id);
   const p = progressOf(items);
   const free = items.filter(i => !data.ownerOf(i)).length;
@@ -82,10 +90,18 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
       </div>
       <ProgressBar value={p} label={`Готовность: ${build.name}`} />
       <p className="muted small meta">
+        {data.isAdmin && !temp ? (
+          <select className="colony-pick" aria-label="Чья постройка" value={build.colonyId} onChange={e => void perform(editBuild(build.id, { colonyId: e.target.value }), 'Постройка передана')}>
+            <option value="">Общая, видят все</option>
+            {data.colonies.map(c => <option key={c.id} value={c.id}>Только {c.name}</option>)}
+          </select>
+        ) : <span className="colony-tag" style={{ '--c': colony?.color } as CSSProperties}>{colony ? `Только ${colony.name}` : 'Общая'}</span>}
+        {' · '}
         {resourceSummary(items)}{free > 0 && <> · свободных долей {free}</>}
         {admin && linked && <> · <Link to={`/builds/${build.id}`}>открыть</Link></>}
       </p>
       {!temp && <Members build={build} />}
+      {!temp && <BuildGoals build={build} manage={admin} />}
       {items.length ? (
         <ResourceTable items={items} />
       ) : (

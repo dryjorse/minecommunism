@@ -316,3 +316,26 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   .spin-box { height: 100px; }
   .spin-card { flex-basis: 120px; height: 72px; font-size: 14px; }
 }
+
+/* ---------- crafting */
+.goals { margin: 12px 0; padding: 10px 12px; border: 2px dashed var(--soft); }
+.goals h3 { margin: 0 0 8px; }
+.goal-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.goals details { margin-top: 10px; font-size: 14px; }
+.goals summary { cursor: pointer; overflow-wrap: anywhere; }
+.steps { margin: 8px 0 0; padding-left: 24px; }
+.stale { margin: 10px 0 0; padding: 6px 10px; border-left: 4px solid var(--gold); }
+.addres-hint { flex-basis: 100%; grid-column: 1 / -1; }
+.colony-pick { min-height: 28px; padding: 1px 4px; font-size: 13px; max-width: 220px; }
+.colony-tag { border-left: 8px solid var(--c, var(--soft)); padding-left: 6px; }
+.colony-owner { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; color: var(--mut); }
+.colony-owner select { flex: 1; min-width: 0; min-height: 30px; padding: 1px 4px; font-size: 14px; }
+.recipe-search { width: 100%; margin: 6px 0 10px; }
+.recipes { list-style: none; margin: 0; padding: 0; }
+.recipes li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--soft); }
+.recipe-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.recipe-tools { display: flex; gap: 6px; flex: none; }
+.recipe-form { display: grid; gap: 8px; width: 100%; max-width: 560px; }
+.recipe-line { display: flex; align-items: center; gap: 8px; }
+.recipe-line input:first-child { flex: 1; min-width: 0; }
+.recipe-line input[type=number] { width: 76px; flex: none; }

@@ -62,12 +62,20 @@ function ColonyCard({ colony, hide, admin, colonies, isMe }: {
         ) : <h2>{colony.name}</h2>}
         <b className="colony-count">{members.length}</b>
       </div>
+      {admin && members.length > 0 ? (
+        <label className="colony-owner">Владелец
+          <select value={colony.owner} onChange={e => void perform(editColony(colony.id, { owner: e.target.value }), 'Владелец изменён')}>
+            <option value="">не назначен</option>
+            {members.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      ) : null}
       {members.length ? (
         <ul className="colony-list">
           {members.map(p => (
             <li key={p.id} className={isMe(p.id) ? 'me' : undefined}>
               <Avatar name={p.name} />
-              <span className="colony-name">{p.name}{isMe(p.id) && <span className="muted"> (вы)</span>}</span>
+              <span className="colony-name">{p.name}{isMe(p.id) && <span className="muted"> (вы)</span>}{colony.owner === p.id && <span className="muted"> · владелец</span>}</span>
               {admin && (
                 <span className="colony-tools">
                   <select aria-label={`Перенести ${p.name}`} value={colony.id} onChange={e => void perform(moveToColony(p.id, e.target.value), `${p.name} перенесён`)}>

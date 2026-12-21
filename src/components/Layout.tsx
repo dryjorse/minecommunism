@@ -49,6 +49,7 @@ export function Layout() {
           <NavLink to="/my">Мои задания</NavLink>
           <NavLink to="/builds">Постройки</NavLink>
           <NavLink to="/colonies">Колонии</NavLink>
+          <NavLink to="/crafts">Крафты</NavLink>
           <NavLink to="/players">Игроки</NavLink>
         </nav>
       </header>
@@ -65,7 +66,7 @@ export function Layout() {
         ) : (
           <Skeleton />
         )}
-        <p className="note">Постройки и распределение меняет только админ. Игроки отмечают свой прогресс сами. Смотреть может любой, у кого есть ссылка.</p>
+        <p className="note">Постройки колонии видят только её игроки и админ, общие — все, кто вошёл. Оформляет их админ или владелец колонии, а прогресс каждый отмечает сам.</p>
       </main>
       <Toaster />
     </>

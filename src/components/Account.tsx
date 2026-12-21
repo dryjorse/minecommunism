@@ -31,7 +31,7 @@ export function AuthPanel() {
       </div>
       <h2>{reg ? 'Регистрация игрока' : 'Войдите, чтобы отмечаться'}</h2>
       <p className="muted">
-        {reg ? 'Ник из Minecraft — по нему админ раздаёт задания. Пароль придумайте сами, от 6 символов.' : 'Смотреть постройки можно и без входа.'}
+        {reg ? 'Ник из Minecraft — по нему админ раздаёт задания. Пароль придумайте сами, от 6 символов.' : 'Постройки видны только после входа.'}
       </p>
       <label htmlFor="a-name">Ник в Minecraft</label>
       <input id="a-name" required maxLength={32} autoComplete="username" value={name} onChange={e => setName(e.target.value)} />

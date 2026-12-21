@@ -36,6 +36,8 @@ export function PlayersPage() {
         {players.map(pl => {
           const its = data.items.filter(i => data.ownerOf(i) === pl.id);
           const p = progressOf(its);
+          const colony = data.colonies.find(c => c.members.includes(pl.id));
+          const secret = !data.me || (!data.isAdmin && !!colony && !colony.members.includes(data.me.id));
           return (
             <li key={pl.id}>
               <div className="pl-main">
@@ -43,7 +45,8 @@ export function PlayersPage() {
                 <div className="pl-text">
                   <b>{pl.name}</b> {pl.admin && <span className="badge">Админ</span>}
                   <small className="muted">
-                    {its.length ? `заданий ${its.length} · сдано ${its.filter(i => i.done).length} · осталось ${stacks(leftOf(its))}` : 'заданий нет'}
+                    {colony && `${colony.name}${colony.owner === pl.id ? ', владелец' : ''} · `}
+                    {secret && !its.length ? 'задания скрыты' : its.length ? `заданий ${its.length} · сдано ${its.filter(i => i.done).length} · осталось ${stacks(leftOf(its))}` : 'заданий нет'}
                   </small>
                   {its.length > 0 && <ProgressBar value={p} label={`Прогресс: ${pl.name}`} />}
                 </div>

@@ -116,7 +116,8 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
   const temp = isTemp(item.id);
   const owner = d.playerById.get(d.ownerOf(item));
   const mine = !!d.me && owner?.id === d.me.id;
-  const admin = d.isAdmin && !temp;
+  const manage = d.canManage(item.buildId);
+  const admin = manage && !temp;
   const canProg = !temp && d.canProgress(item);
   const [busy, setBusy] = useState(false);
   const [carving, setCarving] = useState(false);
@@ -148,19 +149,19 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
             <input type="checkbox" checked={item.done} onChange={e => void perform(setDone(item.id, e.target.checked))} />
             Сдано
           </label>
-        ) : !owner && d.me && !temp && !d.isAdmin ? (
+        ) : !owner && d.me && !temp && !manage ? (
           <button type="button" className="btn sm" onClick={() => void perform(takeItem(item.id, d.me!.id), 'Доля ваша')}>Взять себе</button>
         ) : null}
       </div>
       <div className="c-st"><Status s={statusOf(item, !!owner)} /></div>
-      {d.isAdmin && (
+      {manage && (
         <div className="c-tools">
           {admin && (
             <>
               <button
                 type="button"
                 className="ic sm"
-                title="Разделить эту долю поровну между всеми игроками"
+                title="Разделить эту долю поровну между участниками"
                 aria-label="Разделить между игроками"
                 disabled={busy}
                 onClick={async () => { setBusy(true); await perform(splitItem(item.id), `«${item.resource}» разделено`); setBusy(false); }}
@@ -178,7 +179,8 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
 }
 
 function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean; onToggle: () => void }) {
-  const admin = d.isAdmin && g.items.every(i => !isTemp(i.id));
+  const manage = d.canManage(g.items[0].buildId);
+  const admin = manage && g.items.every(i => !isTemp(i.id));
   const rename = (v: string) => void perform(Promise.all(g.items.map(i => editItem(i.id, { resource: v }))));
   // a click anywhere on the row toggles it, except on its own controls
   const rowClick = (e: MouseEvent) => {
@@ -198,7 +200,7 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
         <div className="c-have">{g.got}/{g.need}</div>
         <div className="c-act"><Who g={g} d={d} /></div>
         <div className="c-st"><Status s={groupStatus(g, d)} /></div>
-        {d.isAdmin && <div className="c-tools" />}
+        {manage && <div className="c-tools" />}
       </div>
       {open && g.items.map(i => <ShareRow key={i.id} item={i} d={d} />)}
     </>
@@ -212,6 +214,7 @@ export function ResourceTable({ items }: { items: Item[] }) {
   const [showDone, setShowDone] = useState(false);
   if (!d) return null;
 
+  const manage = items.length > 0 && d.canManage(items[0].buildId);
   const groups = groupItems(items, d);
   // my unfinished shares are open by default, so my controls are right there
   const isOpen = (g: Group) => toggled[g.key] ?? (!!d.me && g.items.some(i => d.ownerOf(i) === d.me!.id && !i.done));
@@ -225,7 +228,7 @@ export function ResourceTable({ items }: { items: Item[] }) {
   const rows = (list: Group[]) => list.map(g => <GroupRows key={g.key} g={g} d={d} open={isOpen(g)} onToggle={() => toggle(g)} />);
 
   return (
-    <div className={`rtable${d.isAdmin ? ' admin' : ''}`}>
+    <div className={`rtable${manage ? ' admin' : ''}`}>
       <div className="rt-row rt-head" aria-hidden="true">
         <div className="c-name">Ресурс</div>
         <div className="c-need">Нужно</div>
@@ -233,7 +236,7 @@ export function ResourceTable({ items }: { items: Item[] }) {
         <div className="c-have">Есть</div>
         <div className="c-act">Кто</div>
         <div className="c-st">Статус</div>
-        {d.isAdmin && <div className="c-tools" />}
+        {manage && <div className="c-tools" />}
       </div>
       {rows(main)}
       {small.length > 0 && (

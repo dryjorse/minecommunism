@@ -5,6 +5,31 @@ export interface Build {
   created: number;
   /** player ids taking part in this build */
   members: string[];
+  /** '' = shared by everyone signed in; otherwise only this colony and the admin receive it */
+  colonyId: string;
+  /** things to craft; the server keeps raw-resource shares in line with them */
+  goals: Goal[];
+  craft: Craft;
+}
+
+export interface Amount { name: string; qty: number }
+export interface Goal extends Amount { id: string }
+
+/** goals broken down by the current recipes */
+export interface Craft {
+  /** from the finished thing towards raw resources */
+  steps: { name: string; qty: number; made: number; from: Amount[] }[];
+  roots: Amount[];
+  /** recipes changed since the shares were calculated */
+  stale: boolean;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  /** pieces per craft */
+  out: number;
+  from: Amount[];
 }
 
 export interface Colony {
@@ -13,6 +38,8 @@ export interface Colony {
   /** #rrggbb */
   color: string;
   created: number;
+  /** player id, '' when nobody is appointed; manages the colony's builds */
+  owner: string;
   /** player ids */
   members: string[];
 }
@@ -50,6 +77,7 @@ export interface AppState {
   builds: Build[];
   items: Item[];
   colonies: Colony[];
+  recipes: Recipe[];
   players: Player[];
 }
 

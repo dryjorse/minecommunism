@@ -3,14 +3,14 @@ import type { Build } from '../api/types';
 import { useData } from '../api/useData';
 import { Avatar, ConfirmButton } from './ui';
 
-/** Who takes part in a build. The admin adds and removes members here; distribution and splitting use only them. */
+/** Who takes part in a build. Whoever manages the build adds and removes members here; distribution and splitting use only them. */
 export function Members({ build }: { build: Build }) {
   const { data: d } = useData();
   if (!d) return null;
-  const admin = d.isAdmin;
+  const admin = d.canManage(build.id);
   const items = d.items.filter(i => i.buildId === build.id);
   const members = build.members.map(id => d.playerById.get(id)).filter(p => !!p);
-  const others = d.players.filter(p => !build.members.includes(p.id));
+  const others = d.players.filter(p => !build.members.includes(p.id) && d.eligible(build, p.id));
   if (!members.length && !admin) return null;
   return (
     <div className="members">
@@ -62,7 +62,7 @@ export function PlayerOptions({ buildId }: { buildId: string }) {
   const b = d?.buildById.get(buildId);
   if (!d || !b) return null;
   const members = d.players.filter(p => b.members.includes(p.id));
-  const others = d.players.filter(p => !b.members.includes(p.id));
+  const others = d.players.filter(p => !b.members.includes(p.id) && d.eligible(b, p.id));
   return (
     <>
       {members.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
