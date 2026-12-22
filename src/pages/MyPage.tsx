@@ -5,6 +5,7 @@ import { Avatar, Empty, ProgressBar } from '../components/ui';
 import { useData } from '../api/useData';
 import type { Build, Item } from '../api/types';
 import { byCreated, leftOf, pct, plural, progressOf, stacks } from '../lib/game';
+import { byPlace } from '../lib/places';
 import { nameKey } from '../lib/resources';
 
 function groupBy(items: Item[], key: (i: Item) => string): Item[][] {
@@ -16,7 +17,7 @@ function groupBy(items: Item[], key: (i: Item) => string): Item[][] {
 const tasks = (items: Item[]) => groupBy(items, i => `${i.buildId}|${nameKey(i.resource)}`);
 
 /** The tasks of one build under its name. `all`: everything I have in it, handed in or not, for the percentage. */
-function BuildTasks({ build, list, all }: { build?: Build; list: Item[][]; all: Item[] }) {
+function BuildTasks({ build, list, all, chosen }: { build?: Build; list: Item[][]; all: Item[]; chosen: Record<string, string> }) {
   const p = progressOf(all);
   return (
     <details className="task-build" open>
@@ -25,7 +26,12 @@ function BuildTasks({ build, list, all }: { build?: Build; list: Item[][]; all: 
         <span className="muted small">{list.length} {plural(list.length, ['ресурс', 'ресурса', 'ресурсов'])}</span>
         <b className="pct sm">{pct(p)}</b>
       </summary>
-      <ul className="list">{list.map(t => <ItemRow key={t[0].id} shares={t} />)}</ul>
+      {byPlace(list, t => t[0].resource, chosen).map(g => (
+        <section key={g.place.id}>
+          <h3 className="place">{g.place.name}{g.place.hint && <small>, {g.place.hint}</small>}</h3>
+          <ul className="list">{g.list.map(t => <ItemRow key={t[0].id} shares={t} />)}</ul>
+        </section>
+      ))}
     </details>
   );
 }
@@ -41,7 +47,7 @@ export function MyPage() {
   const active = tasks(mine.filter(i => !i.done).sort((a, b) => order(a.buildId) - order(b.buildId) || byCreated(a, b)));
   const done = tasks(mine.filter(i => i.done).sort((a, b) => order(a.buildId) - order(b.buildId) || byCreated(a, b)));
   const byBuild = (list: Item[][]) => groupBy(list.flat(), i => i.buildId).map(its => (
-    <BuildTasks key={its[0].buildId} build={data.buildById.get(its[0].buildId)} list={tasks(its)} all={mine.filter(i => i.buildId === its[0].buildId)} />
+    <BuildTasks key={its[0].buildId} build={data.buildById.get(its[0].buildId)} list={tasks(its)} chosen={data.places} all={mine.filter(i => i.buildId === its[0].buildId)} />
   ));
   const free = data.tasks.filter(i => !data.ownerOf(i) && !i.done).length;
   const p = progressOf(mine);

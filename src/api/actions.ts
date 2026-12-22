@@ -189,6 +189,9 @@ if (typeof window !== 'undefined') {
 // ---------- icons (admin): one picture per thing, the same everywhere; '' removes it
 export const saveIcon = (name: string, png: string) => runAction(post('/api/icons', { name, png }));
 
+/** Where a thing is gathered, for all builds; '' = decided by its name. */
+export const setPlace = (name: string, place: string) => runAction(post('/api/places', { name, place }));
+
 // ---------- players (admin)
 export const deletePlayer = (id: string) =>
   runAction(del(`/api/players/${enc(id)}`), s => ({

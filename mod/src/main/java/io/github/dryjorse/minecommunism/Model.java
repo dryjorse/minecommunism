@@ -22,6 +22,8 @@ public final class Model {
         public List<Recipe> recipes;
         public List<Player> players;
         public Map<String, String> icons;
+        /** key of a thing → place chosen by the admin; null from an older site */
+        public Map<String, String> places;
 
         boolean ok() {
             return builds != null && items != null && colonies != null && recipes != null && players != null && icons != null;

@@ -107,6 +107,8 @@ export interface AppState {
   recipes: Recipe[];
   /** nameKey of a thing → hash of its picture, served at /api/icons/<hash> */
   icons: Record<string, string>;
+  /** nameKey of a thing → id of the place (shared/places.json) the admin put it in */
+  places: Record<string, string>;
   players: Player[];
   /** admin only */
   requests?: ColonyRequest[];

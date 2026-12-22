@@ -186,7 +186,7 @@ public final class Store {
 
     private void rebuild() {
         Model.State s = new Model.State();
-        s.v = server.v; s.me = server.me; s.colonies = server.colonies; s.recipes = server.recipes; s.players = server.players; s.icons = server.icons;
+        s.v = server.v; s.me = server.me; s.colonies = server.colonies; s.recipes = server.recipes; s.players = server.players; s.icons = server.icons; s.places = server.places;
         s.items = new ArrayList<>(server.items.size());
         for (Model.Item i : server.items) {
             Draft d = drafts.get(i.id);

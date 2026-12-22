@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const RES = require('./shared/resources.json');
+const PLACE_IDS = require('./shared/places.json').map(p => p.id);
 const START_RECIPES = require('./shared/recipes.json');
 const { key: resKey, findCycle, breakdown } = require('./shared/crafting.js');
 
@@ -261,14 +262,15 @@ function visibleTo(u) {
     return { ...bl, goals, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
   });
   const items = D.items.filter(i => ids.has(i.buildId));
-  let icons = D.icons;
+  let icons = D.icons, places = D.places;
   if (!u?.admin) {
     // an icon of a thing used only in another colony's build would give its name away
     const names = [...RES.map(r => r[0]), ...D.recipes.flatMap(r => [r.name, ...r.from.map(f => f.name)]), ...builds.flatMap(bl => bl.goals.map(g => g.name)), ...items.map(i => i.resource)];
     const known = new Set(names.map(resKey));
     icons = Object.fromEntries(Object.entries(D.icons).filter(([k]) => known.has(k)));
+    places = Object.fromEntries(Object.entries(D.places).filter(([k]) => known.has(k)));
   }
-  return { builds, items, icons };
+  return { builds, items, icons, places };
 }
 
 // ---------- bl.goals are all the things the build needs; its shares (D.items) are the raw resources for them and always
@@ -412,6 +414,7 @@ function addMember(bl, pid) {
 function migrateData() {
   if (!Array.isArray(D.colonies)) D.colonies = [];
   if (!Array.isArray(D.requests)) D.requests = [];
+  D.places ??= {}; // resKey(name) → place chosen by the admin; the rest is decided by name on the screens
   if (!Array.isArray(D.recipes)) D.recipes = START_RECIPES.map(r => ({ id: id(), ...structuredClone(r) }));
   for (const c of D.colonies) c.owner ??= '';
   for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; for (const g of bl.goals) g.made ??= 0; }
@@ -914,6 +917,13 @@ async function api(req, res, url) {
     save();
     if (old && old !== D.icons[k]) void dropIcon(old);
     return ok();
+  }
+  if (m === 'POST' && p[0] === 'places' && !p[1]) {
+    const name = str(b.name, 1, 60); if (!name) return err(res, 400, 'Укажите предмет');
+    if (b.place && !PLACE_IDS.includes(b.place)) return err(res, 400, 'Нет такого раздела');
+    const { [resKey(name)]: _, ...rest } = D.places;
+    D.places = b.place ? { ...rest, [resKey(name)]: b.place } : rest;
+    save(); return ok();
   }
   if (p[0] === 'recipes') {
     const r = p[1] ? D.recipes.find(x => x.id === p[1]) : null;

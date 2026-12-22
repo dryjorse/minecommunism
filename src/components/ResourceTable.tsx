@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type MouseEvent } from 'react';
-import { assignItem, carveItem, expandResource, perform, setDone, splitItem, takeItem, withUndo } from '../api/actions';
+import { Fragment, useState, type FormEvent, type MouseEvent } from 'react';
+import { assignItem, carveItem, expandResource, perform, setDone, setPlace, splitItem, takeItem, withUndo } from '../api/actions';
 import type { Item } from '../api/types';
 import { useData, type Data } from '../api/useData';
 import { byCreated, clampInt, gotOf, isTemp, plural, stacks, statusOf, type Tone } from '../lib/game';
+import { byPlace, PLACES, placeOf } from '../lib/places';
 import { nameKey, playerColor } from '../lib/resources';
 import { PlayerOptions } from './Members';
 import { RecipeForm } from './RecipeForm';
@@ -20,9 +21,6 @@ interface Group {
   free: number;
   done: boolean;
 }
-
-const SMALL = 10; // groups up to this many pieces fold under «ещё N мелких» in long lists
-const FOLD_FROM = 8; // fold small groups only when there are more groups than this
 
 function groupItems(items: Item[], d: Data): Group[] {
   const map = new Map<string, Group>();
@@ -201,6 +199,20 @@ function CraftRow({ g, d }: { g: Group; d: Data }) {
   );
 }
 
+/** Under an opened resource: which place it is listed under, for all builds (admin). */
+function PlaceRow({ g, d }: { g: Group; d: Data }) {
+  const auto = PLACES[placeOf(g.name, {})[0]].name;
+  return (
+    <label className="rt-craft rt-place">
+      Где добывать{' '}
+      <select value={d.places[nameKey(g.name)] ?? ''} onChange={e => void perform(setPlace(g.name, e.target.value), `${g.name}: раздел изменён во всех постройках`)}>
+        <option value="">Автоматически: {auto}</option>
+        {PLACES.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean; onToggle: () => void }) {
   const manage = d.canManage(g.items[0].buildId);
   const admin = manage && g.items.every(i => !isTemp(i.id));
@@ -225,6 +237,7 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
         {manage && <div className="c-tools" />}
       </div>
       {open && g.items.map(i => <ShareRow key={i.id} item={i} d={d} />)}
+      {open && d.isAdmin && <PlaceRow g={g} d={d} />}
       {open && admin && !g.done && <CraftRow g={g} d={d} />}
     </>
   );
@@ -233,7 +246,6 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
 export function ResourceTable({ items }: { items: Item[] }) {
   const { data: d } = useData();
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const [showSmall, setShowSmall] = useState(false);
   const [showDone, setShowDone] = useState(false);
   if (!d) return null;
 
@@ -243,12 +255,16 @@ export function ResourceTable({ items }: { items: Item[] }) {
   const isOpen = (g: Group) => toggled[g.key] ?? (!!d.me && g.items.some(i => d.ownerOf(i) === d.me!.id && !i.done));
   const toggle = (g: Group) => setToggled(t => ({ ...t, [g.key]: !isOpen(g) }));
 
-  const active = groups.filter(g => !g.done).sort((a, b) => b.need - a.need);
+  const active = groups.filter(g => !g.done);
   const done = groups.filter(g => g.done);
-  const fold = active.length > FOLD_FROM;
-  const main = fold ? active.filter(g => g.need > SMALL || isOpen(g)) : active;
-  const small = fold ? active.filter(g => !main.includes(g)) : [];
-  const rows = (list: Group[]) => list.map(g => <GroupRows key={g.key} g={g} d={d} open={isOpen(g)} onToggle={() => toggle(g)} />);
+  const row = (g: Group) => ( <GroupRows key={g.key} g={g} d={d} open={isOpen(g)} onToggle={() => toggle(g)} />
+  );
+  const rows = (list: Group[]) => byPlace(list, g => g.name, d.places).map(p => (
+    <Fragment key={p.place.id}>
+      <div className="rt-place-name">{p.place.name}{p.place.hint && <small>, {p.place.hint}</small>}</div>
+      {p.list.map(row)}
+    </Fragment>
+  ));
 
   return (
     <div className={`rtable${manage ? ' admin' : ''}`}>
@@ -261,15 +277,7 @@ export function ResourceTable({ items }: { items: Item[] }) {
         <div className="c-st">Статус</div>
         {manage && <div className="c-tools" />}
       </div>
-      {rows(main)}
-      {small.length > 0 && (
-        <>
-          <button type="button" className="rt-fold" aria-expanded={showSmall} onClick={() => setShowSmall(v => !v)}>
-            {showSmall ? '▾' : '▸'} {showSmall ? 'Скрыть мелкие' : `Ещё ${small.length} мелких (до ${SMALL} шт.)`}
-          </button>
-          {showSmall && rows(small)}
-        </>
-      )}
+      {rows(active)}
       {done.length > 0 && (
         <>
           <button type="button" className="rt-fold" aria-expanded={showDone} onClick={() => setShowDone(v => !v)}>

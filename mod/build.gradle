@@ -59,7 +59,7 @@ tasks.named('processResources', ProcessResources).configure {
     inputs.properties props
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand props }
     // the same names, colours and prompt as on the site
-    from('../shared') { include 'resources.json', 'import-prompt.txt'; into 'assets/minecommunism' }
+    from('../shared') { include 'resources.json', 'places.json', 'import-prompt.txt'; into 'assets/minecommunism' }
 }
 
 tasks.named('jar', Jar).configure {

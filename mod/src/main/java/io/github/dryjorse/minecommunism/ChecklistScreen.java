@@ -21,7 +21,7 @@ import java.util.function.IntConsumer;
 
 /** The site's «Мои задания» and «Постройки» inside the game. */
 public class ChecklistScreen extends ManageScreen {
-    static final int STACK = 64, SMALL = 10, FOLD_FROM = 8;
+    static final int STACK = 64;
     enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
 
     // where the player was is remembered between openings
@@ -317,7 +317,11 @@ public class ChecklistScreen extends ManageScreen {
             rect(x + 8, y, cw - 16, 14, soft);
             text(info, x + cw - 12 - width(info), y + 3, mut);
             y = fold(id, fit(b == null ? "" : b.name, cw - 50 - width(info)), true, x + 14, y + 1, cw - 28) + 3;
-            if (toggled.getOrDefault(id, true)) for (List<Model.Item> t : e.getValue()) y = task(t, x + 12, y, cw - 20) + 4;
+            if (toggled.getOrDefault(id, true)) for (var at : Places.split(e.getValue(), t -> t.get(0).resource, s.places)) {
+                text(at.place().title(), x + 14, y + 2, mut);
+                y += 13;
+                for (List<Model.Item> t : at.list()) y = task(t, x + 12, y, cw - 20) + 4;
+            }
             rect(x + 8, top, 2, y - top - 4, GOLD);
             y += 4;
         }
@@ -515,20 +519,22 @@ public class ChecklistScreen extends ManageScreen {
         Map<String, Group> map = new LinkedHashMap<>();
         for (Model.Item i : its.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList())
             map.computeIfAbsent(i.resource.trim().toLowerCase(Locale.ROOT), k -> new Group(k, i.resource)).add(i);
-        List<Group> active = new ArrayList<>(map.values().stream().filter(q -> !q.done).sorted(Comparator.comparingInt(q -> -q.need)).toList());
-        List<Group> done = map.values().stream().filter(q -> q.done).toList(), small = List.of();
-        if (active.size() > FOLD_FROM) {
-            small = active.stream().filter(q -> q.need <= SMALL && !isOpen(b, q)).toList();
-            active.removeAll(new HashSet<>(small));
-        }
-        for (Group q : active) y = group(b, q, x, y, cw);
-        if (!small.isEmpty()) {
-            y = fold("small:" + b.id, "Ещё " + small.size() + " мелких (до " + SMALL + " шт.)", x + 2, y + 2, cw - 4);
-            if (toggled.getOrDefault("small:" + b.id, false)) for (Group q : small) y = group(b, q, x, y, cw);
-        }
+        List<Group> active = map.values().stream().filter(q -> !q.done).toList();
+        List<Group> done = map.values().stream().filter(q -> q.done).toList();
+        y = groups(b, active, x, y, cw);
         if (!done.isEmpty()) {
             y = fold("done:" + b.id, "Сдано полностью (" + done.size() + ")", x + 2, y + 2, cw - 4);
-            if (toggled.getOrDefault("done:" + b.id, false)) for (Group q : done) y = group(b, q, x, y, cw);
+            if (toggled.getOrDefault("done:" + b.id, false)) y = groups(b, done, x, y, cw);
+        }
+        return y;
+    }
+
+    /** Under the names of the places they are gathered in. */
+    private int groups(Model.Build b, List<Group> list, int x, int y, int cw) {
+        for (var part : Places.split(list, q -> q.name, s.places)) {
+            text(part.place().title(), x + 3, y + 4, mut);
+            y += 15;
+            for (Group q : part.list()) y = group(b, q, x, y, cw);
         }
         return y;
     }
