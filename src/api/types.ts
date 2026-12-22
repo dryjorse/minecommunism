@@ -46,6 +46,22 @@ export interface Colony {
   owner: string;
   /** player ids */
   members: string[];
+  /** name, owner and members come from MineColonies through the mod */
+  linked?: boolean;
+  /** nicks in the game nobody has signed in with yet / who are in another colony here */
+  missing?: string[];
+  conflicts?: string[];
+}
+
+/** A colony sent by the mod, waiting for the admin. */
+export interface ColonyRequest {
+  id: string;
+  host: string;
+  name: string;
+  /** nicks in the game */
+  owner: string;
+  members: string[];
+  ignored: boolean;
 }
 
 export interface Item {
@@ -67,6 +83,9 @@ export interface Player {
   name: string;
   admin: boolean;
   created: number;
+  /** admin only: nick in the game, and whether the mod is bound to a computer */
+  mc?: string;
+  device?: boolean;
 }
 
 export interface Me {
@@ -87,6 +106,8 @@ export interface AppState {
   /** nameKey of a thing → hash of its picture, served at /api/icons/<hash> */
   icons: Record<string, string>;
   players: Player[];
+  /** admin only */
+  requests?: ColonyRequest[];
 }
 
 export interface ActionResult extends AppState {

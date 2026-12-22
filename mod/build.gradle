@@ -1,0 +1,61 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+// automatic screenshots for development, not packed into the jar
+sourceSets {
+    dev {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+    copyIdeResources = true
+    runs {
+        client {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'info'
+            args '--username', findProperty('nick') ?: 'Dev'
+            args '--width', findProperty('w') ?: '1280', '--height', findProperty('h') ?: '720'
+            if (project.hasProperty('shots')) property 'minecommunism.shots', file(findProperty('shots')).absolutePath
+            // a throwaway home, so test keys never mix with the real one
+            if (project.hasProperty('home')) property 'user.home', findProperty('home')
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                    source sourceSets.dev
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var props = [
+            minecraft_version_range: minecraft_version_range, forge_version_range: forge_version_range, loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version, mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties props
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand props }
+    // the same colours as on the site
+    from('../shared/resources.json') { into 'assets/minecommunism' }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest { attributes(['Specification-Title': mod_id, 'Implementation-Title': mod_id, 'Implementation-Version': project.version]) }
+    from('LICENSE')
+    finalizedBy 'reobfJar'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

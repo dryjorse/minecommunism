@@ -217,6 +217,9 @@ function login(u) {
   return sessionCookie(token, SESSION_DAYS * 86400);
 }
 function me(req) {
+  // the Minecraft mod has no cookie: it sends the secret of its computer, bound to one player
+  const key = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '')?.[1];
+  if (key) { const d = sha(key); return D.users.find(x => x.device === d) || null; }
   const t = cookies(req).sid; if (!t) return null;
   const s = D.sessions[sha(t)]; if (!s) return null;
   const u = user(s.uid); if (!u) return null;
@@ -231,9 +234,10 @@ function publicState(u) {
     me: u ? { id: u.id, name: u.name, admin: !!u.admin } : null,
     invite: !!INVITE,
     ...visibleTo(u),
-    colonies: D.colonies,
+    colonies: D.colonies.map(({ link, ...c }) => (link ? { ...c, linked: true, ...rosterNotes(c, link) } : c)),
     recipes: D.recipes,
-    players: D.users.map(x => ({ id: x.id, name: x.name, admin: !!x.admin, created: x.created }))
+    ...(u?.admin && { requests: D.requests }),
+    players: D.users.map(x => ({ id: x.id, name: x.name, admin: !!x.admin, created: x.created, ...(u?.admin && { mc: x.mc || '', device: !!x.device }) }))
   };
 }
 
@@ -387,6 +391,7 @@ function addMember(bl, pid) {
 // fields added after the first release
 function migrateData() {
   if (!Array.isArray(D.colonies)) D.colonies = [];
+  if (!Array.isArray(D.requests)) D.requests = [];
   if (!Array.isArray(D.recipes)) D.recipes = START_RECIPES.map(r => ({ id: id(), ...structuredClone(r) }));
   for (const c of D.colonies) c.owner ??= '';
   for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; for (const g of bl.goals) g.made ??= 0; }
@@ -491,13 +496,57 @@ function dropOutsiders(bl) {
   for (const i of D.items) if (i.buildId === bl.id && i.assignee && !i.done && !eligible(bl, i.assignee)) i.assignee = '';
   dropUndo(bl.id); // an old snapshot would hand shares back to someone who left
 }
+const spinnable = () => D.colonies.filter(c => !c.link); // colonies from the game keep the members they have there
 function placeInSmallest(pid) {
-  const min = Math.min(...D.colonies.map(c => c.members.length));
-  const pick = D.colonies.filter(c => c.members.length === min);
+  const min = Math.min(...spinnable().map(c => c.members.length));
+  const pick = spinnable().filter(c => c.members.length === min);
   const c = pick[crypto.randomInt(pick.length)];
   c.members.push(pid);
   return c;
 }
+// ---------- colonies from MineColonies, reported by players' mods
+// The first report only becomes a request; the admin links it to a colony here. After that the colony's owner keeps it up to date.
+// c.link = { key, owner, roster }: nicks in the game. Nicks nobody has signed in with yet are attached when they do.
+const LINKED = 'Состав этой колонии берётся из игры. Меняйте его в ратуше или отвяжите колонию.';
+const REQUESTS_MAX = 50, ROSTER_MAX = 100;
+/** the account of a nick in the game: the one bound to it, else one simply called that */
+const byGame = nick => D.users.find(x => x.mc && lc(x.mc) === lc(nick)) || D.users.find(x => !x.mc && lc(x.name) === lc(nick));
+function rosterNotes(c, link) {
+  const missing = [], conflicts = [];
+  for (const nick of link.roster) {
+    const x = byGame(nick);
+    if (!x) missing.push(nick); else if (!c.members.includes(x.id)) conflicts.push(nick);
+  }
+  return { missing, conflicts };
+}
+/** Bring members in line with the game. Never takes a player out of another colony. Returns whether anything changed. */
+function applyRoster(c) {
+  const before = JSON.stringify([c.owner, c.members]);
+  const want = c.link.roster.map(byGame).filter(Boolean).map(x => x.id);
+  for (const pid of [...c.members]) if (!want.includes(pid)) leaveColonies(pid);
+  for (const pid of want) if (!colonyOfPlayer(pid)) c.members.push(pid);
+  const o = byGame(c.link.owner);
+  c.owner = o && c.members.includes(o.id) ? o.id : '';
+  return before !== JSON.stringify([c.owner, c.members]);
+}
+const attachNew = () => { for (const c of D.colonies) if (c.link) applyRoster(c); };
+function updateLinked(c, r) {
+  const before = JSON.stringify([c.name, c.link]);
+  c.link = { key: r.key, owner: r.owner, roster: r.members };
+  if (!D.colonies.some(x => x !== c && lc(x.name) === lc(r.name))) c.name = r.name;
+  return applyRoster(c) || before !== JSON.stringify([c.name, c.link]);
+}
+/** Checks a report; returns { error } or { key, host, name, owner, members }. */
+function readReport(b) {
+  const host = lc(b.server).replace(/:\d+$/, ''), dim = str(b.dim, 1, 80), num = int(b.id), name = str(b.name, 1, 60);
+  if (!/^[a-z0-9.\-]{3,100}$/.test(host) || !dim || num === null || !name) return { error: 'Плохие данные колонии' };
+  // a half-loaded colony must not wipe the real one
+  if (!Array.isArray(b.members) || !b.members.length || b.members.length > ROSTER_MAX) return { error: 'Состав колонии не загружен' };
+  const members = [...new Map(b.members.map(n => [lc(n), str(n, 2, 32)])).values()], owner = str(b.owner, 2, 32);
+  if (members.some(n => !n || !NICK_RE.test(n)) || !owner || !members.some(n => lc(n) === lc(owner))) return { error: 'Состав колонии не загружен' };
+  return { key: `${host}|${dim}|${num}`, host, name: name.slice(0, 40), owner, members };
+}
+
 let colonyUndo = null; // { token, t, colonies: [{ id, owner, members }], builds: [{ id, members }], shares: { itemId: playerId } }
 
 // undo for big admin actions: a snapshot of the build's shares and members, kept in memory for a short while
@@ -561,7 +610,7 @@ async function api(req, res, url) {
     if (blocked('reg:' + ip(req))) return err(res, 429, 'Слишком много регистраций, попробуйте позже');
     fail('reg:' + ip(req)); // counts registrations per IP
     const nu = { id: id(), name, pass: hashPass(pw), admin: false, created: Date.now() };
-    D.users.push(nu); save();
+    D.users.push(nu); attachNew(); save();
     return send(res, 200, publicState(nu), { 'Set-Cookie': login(nu) });
   }
   if (m === 'POST' && p[0] === 'login') {
@@ -577,7 +626,52 @@ async function api(req, res, url) {
     return send(res, 200, publicState(null), { 'Set-Cookie': sessionCookie('', 0) });
   }
 
+  // the mod: the nick in the game is bound to a secret kept on that computer
+  if (m === 'POST' && p[0] === 'mod' && p[1] === 'login') {
+    const nick = str(b.name, 2, 32), key = String(b.secret || '');
+    if (!nick || !NICK_RE.test(nick) || !/^[0-9a-f]{64}$/.test(key)) return err(res, 400, 'Плохой запрос');
+    const need = (code, what, msg) => send(res, code, { error: msg, need: what });
+    const dev = sha(key), had = byGame(nick), k1 = 'ip:' + ip(req);
+    let x = b.account ? userByName(b.account) : had;
+    if (b.account || x?.pass) {
+      // an account from the site: its password, once
+      if (x?.device && x.device !== dev) return need(409, 'reset', 'Этот ник закреплён за другим компьютером. Попросите админа сбросить привязку.');
+      if (!b.password) return need(401, 'password', 'Этот ник уже есть на сайте. Введите пароль от сайта.');
+      const k2 = 'nick:' + lc(b.account || x.name);
+      if (blocked(k1) || blocked(k2)) return err(res, 429, 'Слишком много попыток. Подождите 15 минут.');
+      if (!x || !checkPass(b.password, x.pass)) { fail(k1); fail(k2); return need(401, 'password', 'Неверный ник или пароль'); }
+      fails.delete(k2);
+    } else if (x) {
+      if (x.device && x.device !== dev) return need(409, 'reset', 'Этот ник закреплён за другим компьютером. Попросите админа сбросить привязку.');
+    } else {
+      if (userByName(nick) || lc(nick) === lc(ADMIN_NICK)) return err(res, 409, 'Такой ник уже занят');
+      if (!b.create) return need(404, 'new', 'Вы здесь впервые');
+      if (INVITE && String(b.invite || '').trim() !== INVITE) return need(403, 'invite', b.invite ? 'Неверный код приглашения' : 'Нужен код приглашения');
+      if (blocked('reg:' + ip(req))) return err(res, 429, 'Слишком много регистраций, попробуйте позже');
+      fail('reg:' + ip(req));
+    }
+    if (had && had !== x) return err(res, 409, 'Ваш ник в игре уже занят другим аккаунтом');
+    if (D.users.some(y => y !== x && y.device === dev)) return err(res, 409, 'Этот ключ уже занят');
+    if (!x) { x = { id: id(), name: nick, admin: false, created: Date.now() }; D.users.push(x); }
+    if (x.device !== dev || x.mc !== nick) { x.device = dev; x.mc = nick; attachNew(); save(); }
+    return send(res, 200, publicState(x));
+  }
+
   if (!u) return err(res, 401, 'Войдите, чтобы отмечаться');
+
+  if (m === 'POST' && p[0] === 'mod' && p[1] === 'colony') {
+    const r = readReport(b); if (r.error) return err(res, 400, r.error);
+    const c = D.colonies.find(x => x.link?.key === r.key), nick = u.mc || u.name;
+    if (c && c.owner === u.id) { if (updateLinked(c, r)) save(); return ok({ status: 'linked' }); }
+    if (lc(r.owner) !== lc(nick)) return err(res, 403, 'Колонию присылает её владелец');
+    // new here, or the game says it has another owner: the admin decides
+    const old = D.requests.find(x => x.key === r.key && lc(x.owner) === lc(r.owner));
+    if (!old && D.requests.length >= REQUESTS_MAX) return err(res, 400, 'Слишком много заявок');
+    if (!old && D.requests.filter(x => x.by === u.id).length >= 5) return err(res, 400, 'Слишком много заявок');
+    const next = { id: old?.id || id(), ...r, by: u.id, ignored: !!old?.ignored, created: old?.created || Date.now() };
+    if (JSON.stringify(old) !== JSON.stringify(next)) { if (old) Object.assign(old, next); else D.requests.push(next); save(); }
+    return ok({ status: old?.ignored ? 'ignored' : 'waiting' });
+  }
 
   if (m === 'POST' && p[0] === 'password') {
     if (u.admin) return err(res, 400, 'Пароль админа задаётся в настройках сервера');
@@ -604,7 +698,7 @@ async function api(req, res, url) {
   }
 
   if (m === 'POST' && p[0] === 'colonies' && p[1] === 'spin') {
-    if (!D.colonies.length) return err(res, 400, 'Колоний пока нет');
+    if (!spinnable().length) return err(res, 400, 'Колоний для рулетки пока нет');
     const had = colonyOfPlayer(u.id); if (had) return err(res, 409, `Вы уже в колонии «${had.name}»`);
     const c = placeInSmallest(u.id);
     save(); return ok({ colony: c.id });
@@ -770,6 +864,23 @@ async function api(req, res, url) {
       save(); return ok();
     }
   }
+  if (p[0] === 'requests' && p[1]) {
+    const r = D.requests.find(x => x.id === p[1]); if (!r) return err(res, 404, 'Заявка не найдена');
+    if (m === 'PATCH') { r.ignored = !!b.ignored; save(); return ok(); }
+    if (m === 'POST' && p[2] === 'accept') {
+      const now = D.colonies.find(x => x.link?.key === r.key);
+      let c = b.colonyId ? colony(b.colonyId) : now;
+      if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
+      if (c && c !== now && (now || c.link)) return err(res, 409, 'Эта колония уже связана с игрой');
+      if (!c) {
+        if (D.colonies.some(x => lc(x.name) === lc(r.name))) return err(res, 409, 'Колония с таким названием уже есть. Выберите её в списке.');
+        c = { id: id(), name: r.name, color: COLOR_RE.test(b.color || '') ? b.color : '#5b8c32', created: Date.now(), owner: '', members: [] };
+        D.colonies.push(c);
+      }
+      updateLinked(c, r);
+      D.requests = D.requests.filter(x => x.key !== r.key); save(); return ok();
+    }
+  }
   if (p[0] === 'colonies') {
     if (m === 'POST' && !p[1]) {
       const name = str(b.name, 1, 40); if (!name) return err(res, 400, 'Название: 1–40 символов');
@@ -782,19 +893,20 @@ async function api(req, res, url) {
       const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Нет такого игрока');
       const c = b.colonyId ? colony(b.colonyId) : null; if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
       if (c && c.members.includes(pid)) return ok();
+      if (c?.link || colonyOfPlayer(pid)?.link) return err(res, 409, LINKED);
       leaveColonies(pid); if (c) c.members.push(pid); save(); return ok();
     }
     if (m === 'POST' && p[1] === 'reset') {
-      if (b.playerId) { leaveColonies(String(b.playerId)); save(); return ok(); }
+      if (b.playerId) { if (colonyOfPlayer(String(b.playerId))?.link) return err(res, 409, LINKED); leaveColonies(String(b.playerId)); save(); return ok(); }
       const token = crypto.randomBytes(8).toString('hex');
-      const secret = D.builds.filter(bl => bl.colonyId), ids = new Set(secret.map(bl => bl.id));
+      const free = spinnable(), secret = D.builds.filter(bl => free.some(c => c.id === bl.colonyId)), ids = new Set(secret.map(bl => bl.id));
       colonyUndo = {
         token, t: Date.now(),
-        colonies: D.colonies.map(c => ({ id: c.id, owner: c.owner, members: [...c.members] })),
+        colonies: free.map(c => ({ id: c.id, owner: c.owner, members: [...c.members] })),
         builds: secret.map(bl => ({ id: bl.id, colonyId: bl.colonyId, members: [...bl.members] })),
         shares: Object.fromEntries(D.items.filter(i => ids.has(i.buildId) && i.assignee && !i.done).map(i => [i.id, i.assignee]))
       };
-      for (const pid of D.colonies.flatMap(c => c.members)) leaveColonies(pid);
+      for (const pid of free.flatMap(c => c.members)) leaveColonies(pid);
       save(); return ok({ undo: token });
     }
     if (m === 'POST' && p[1] === 'undo') {
@@ -803,7 +915,7 @@ async function api(req, res, url) {
       colonyUndo = null;
       // put back everyone who was placed, unless they have spun into a colony again in the meantime
       for (const old of un.colonies) {
-        const c = colony(old.id); if (!c) continue;
+        const c = colony(old.id); if (!c || c.link) continue;
         for (const pid of old.members) if (user(pid) && !colonyOfPlayer(pid)) c.members.push(pid);
         if (!c.owner && c.members.includes(old.owner)) c.owner = old.owner;
       }
@@ -815,14 +927,16 @@ async function api(req, res, url) {
       save(); return ok();
     }
     if (m === 'POST' && p[1] === 'fill') {
-      if (!D.colonies.length) return err(res, 400, 'Колоний пока нет');
+      if (!spinnable().length) return err(res, 400, 'Колоний для рулетки пока нет');
       const left = D.users.filter(x => !x.admin && !colonyOfPlayer(x.id)).map(x => x.id);
       for (let k = left.length - 1; k > 0; k--) { const j = crypto.randomInt(k + 1); [left[k], left[j]] = [left[j], left[k]]; }
       for (const pid of left) placeInSmallest(pid);
       save(); return ok({ assigned: left.length });
     }
     const c = colony(p[1]); if (!c) return err(res, 404, 'Колония не найдена');
+    if (m === 'POST' && p[2] === 'unlink') { delete c.link; save(); return ok(); }
     if (m === 'PATCH' && !p[2]) {
+      if (c.link && ('name' in b || 'owner' in b)) return err(res, 409, LINKED);
       if ('name' in b) {
         const name = str(b.name, 1, 40); if (!name) return err(res, 400, 'Название: 1–40 символов');
         if (D.colonies.some(x => x !== c && lc(x.name) === lc(name))) return err(res, 409, 'Такая колония уже есть');
@@ -840,15 +954,17 @@ async function api(req, res, url) {
   }
   if (p[0] === 'players' && p[1]) {
     const x = user(p[1]); if (!x) return err(res, 404, 'Игрок не найден');
-    if (m === 'DELETE') {
+    if (m === 'DELETE' && !p[2]) {
       if (x.admin) return err(res, 400, 'Админа удалить нельзя');
       for (const i of D.items) if (i.assignee === x.id) i.assignee = '';
       for (const bl of D.builds) if (bl.members) bl.members = bl.members.filter(pid => pid !== x.id);
       leaveColonies(x.id);
       D.users = D.users.filter(y => y !== x);
+      D.requests = D.requests.filter(r => r.by !== x.id);
       for (const [k, s] of Object.entries(D.sessions)) if (s.uid === x.id) delete D.sessions[k];
       save(); return ok();
     }
+    if (m === 'DELETE' && p[2] === 'device') { delete x.device; save(); return ok(); }
     if (m === 'POST' && p[2] === 'password') {
       if (x.admin) return err(res, 400, 'Пароль админа задаётся в настройках сервера');
       if (typeof b.password !== 'string' || b.password.length < 6) return err(res, 400, 'Пароль: от 6 символов');

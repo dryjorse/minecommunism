@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { deletePlayer, perform, resetPassword } from '../api/actions';
+import { deletePlayer, perform, resetDevice, resetPassword } from '../api/actions';
 import type { Player } from '../api/types';
 import { useData } from '../api/useData';
 import { Avatar, ConfirmButton, Empty, ProgressBar } from '../components/ui';
@@ -31,7 +31,7 @@ export function PlayersPage() {
   return (
     <section className="card">
       <h2>Игроки</h2>
-      <p className="muted">Каждый игрок регистрируется сам на вкладке «Мои задания».</p>
+      <p className="muted">Каждый игрок регистрируется сам на вкладке «Мои задания» или в моде для Minecraft.</p>
       <ul className="plist">
         {players.map(pl => {
           const its = data.items.filter(i => data.ownerOf(i) === pl.id);
@@ -43,7 +43,7 @@ export function PlayersPage() {
               <div className="pl-main">
                 <Avatar name={pl.name} big />
                 <div className="pl-text">
-                  <b>{pl.name}</b> {pl.admin && <span className="badge">Админ</span>}
+                  <b>{pl.name}</b> {pl.mc && pl.mc !== pl.name && <span className="muted">(в игре {pl.mc})</span>} {pl.admin && <span className="badge">Админ</span>}
                   <small className="muted">
                     {colony && `${colony.name}${colony.owner === pl.id ? ', владелец' : ''} · `}
                     {secret && !its.length ? 'задания скрыты' : its.length ? `заданий ${its.length} · сдано ${its.filter(i => i.done).length} · осталось ${stacks(leftOf(its))}` : 'заданий нет'}
@@ -52,10 +52,11 @@ export function PlayersPage() {
                 </div>
                 {its.length > 0 && <b className="pct sm">{pct(p)}</b>}
               </div>
-              {data.isAdmin && !pl.admin && (
+              {data.isAdmin && (!pl.admin || pl.device) && (
                 <div className="pl-tools">
-                  <ResetPassword player={pl} />
-                  <ConfirmButton className="btn ghost sm" onConfirm={() => void perform(deletePlayer(pl.id), `${pl.name} удалён, его ресурсы стали свободными`)}>Удалить</ConfirmButton>
+                  {pl.device && <ConfirmButton className="btn ghost sm" title="Нужно, если игрок сменил компьютер" confirmText="Точно отвязать?" onConfirm={() => void perform(resetDevice(pl.id), `${pl.name}: мод можно открыть на другом компьютере`)}>Отвязать компьютер</ConfirmButton>}
+                  {!pl.admin && <ResetPassword player={pl} />}
+                  {!pl.admin && <ConfirmButton className="btn ghost sm" onConfirm={() => void perform(deletePlayer(pl.id), `${pl.name} удалён, его ресурсы стали свободными`)}>Удалить</ConfirmButton>}
                 </div>
               )}
             </li>

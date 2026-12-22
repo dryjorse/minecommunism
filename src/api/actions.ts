@@ -207,6 +207,8 @@ export const deletePlayer = (id: string) =>
   }));
 export const resetPassword = (id: string, password: string) =>
   runAction(post(`/api/players/${enc(id)}/password`, { password }));
+/** The next computer that opens the mod with this nick becomes theirs. */
+export const resetDevice = (id: string) => runAction(del(`/api/players/${enc(id)}/device`));
 
 // ---------- colonies
 const mapColonies = (s: AppState, f: (c: Colony) => Colony): AppState => ({ ...s, colonies: s.colonies.map(f) });
@@ -230,4 +232,7 @@ export const resetColonyPlayer = (playerId: string) =>
   runAction(post('/api/colonies/reset', { playerId }), s => mapColonies(s, c => without(c, playerId)));
 export const resetColonies = () => runAction(post('/api/colonies/reset', {}), s => mapColonies(s, c => ({ ...c, owner: '', members: [] })));
 export const undoColonies = (token: string) => runAction(post('/api/colonies/undo', { token }));
+export const unlinkColony = (id: string) => runAction(post(`/api/colonies/${enc(id)}/unlink`));
+export const acceptRequest = (id: string, colonyId: string, color: string) => runAction(post(`/api/requests/${enc(id)}/accept`, { colonyId, color }));
+export const ignoreRequest = (id: string, ignored: boolean) => runAction(patch(`/api/requests/${enc(id)}`, { ignored }));
 export const fillColonies = () => runAction(post('/api/colonies/fill'));

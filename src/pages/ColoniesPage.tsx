@@ -11,9 +11,11 @@ import {
   resetColonyPlayer,
   spinColony,
   undoColonies,
+  unlinkColony,
 } from '../api/actions';
 import type { Colony } from '../api/types';
 import { useData } from '../api/useData';
+import { ColonyRequests } from '../components/ColonyRequests';
 import { SpinStrip } from '../components/SpinStrip';
 import { Avatar, ConfirmButton, InlineEdit } from '../components/ui';
 import { byName, plural } from '../lib/game';
@@ -57,12 +59,13 @@ function ColonyCard({ colony, hide, admin, colonies, isMe }: {
     <article className="card colony" style={{ '--c': colony.color } as CSSProperties}>
       <div className="colony-head">
         <span className="spin-flag" />
-        {admin ? (
+        {admin && !colony.linked ? (
           <InlineEdit className="h2" label="название колонии" value={colony.name} canEdit maxLength={40} onSave={v => void perform(editColony(colony.id, { name: v }))} display={<h2>{colony.name}</h2>} />
         ) : <h2>{colony.name}</h2>}
+        {colony.linked && <span className="badge" title="Название, владелец и состав берутся из MineColonies">Из игры</span>}
         <b className="colony-count">{members.length}</b>
       </div>
-      {admin && members.length > 0 ? (
+      {admin && !colony.linked && members.length > 0 ? (
         <label className="colony-owner">Владелец
           <select value={colony.owner} onChange={e => void perform(editColony(colony.id, { owner: e.target.value }), 'Владелец изменён')}>
             <option value="">не назначен</option>
@@ -76,10 +79,10 @@ function ColonyCard({ colony, hide, admin, colonies, isMe }: {
             <li key={p.id} className={isMe(p.id) ? 'me' : undefined}>
               <Avatar name={p.name} />
               <span className="colony-name">{p.name}{isMe(p.id) && <span className="muted"> (вы)</span>}{colony.owner === p.id && <span className="muted"> · владелец</span>}</span>
-              {admin && (
+              {admin && !colony.linked && (
                 <span className="colony-tools">
                   <select aria-label={`Перенести ${p.name}`} value={colony.id} onChange={e => void perform(moveToColony(p.id, e.target.value), `${p.name} перенесён`)}>
-                    {colonies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {colonies.filter(c => !c.linked).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                   <button type="button" className="ic sm" title={`Сбросить ${p.name}: пусть крутит заново`} aria-label={`Сбросить ${p.name}`} onClick={() => void perform(resetColonyPlayer(p.id), `${p.name} может крутить заново`)}>↺</button>
                 </span>
@@ -88,9 +91,12 @@ function ColonyCard({ colony, hide, admin, colonies, isMe }: {
           ))}
         </ul>
       ) : <p className="muted small">Пока никого</p>}
+      {!!colony.missing?.length && <p className="muted small">Ещё не заходили: {colony.missing.join(', ')}</p>}
+      {admin && !!colony.conflicts?.length && <p className="req-bad small">Уже в другой колонии на сайте: {colony.conflicts.join(', ')}. Сбросьте их там, и они войдут сюда при следующем обновлении.</p>}
       {admin && (
         <div className="colony-foot">
           <input type="color" aria-label="Цвет колонии" value={colony.color} onChange={e => void perform(editColony(colony.id, { color: e.target.value }))} />
+          {colony.linked && <ConfirmButton className="btn ghost sm" confirmText="Точно отвязать?" onConfirm={() => void perform(unlinkColony(colony.id), `«${colony.name}» больше не обновляется из игры`)}>Отвязать от игры</ConfirmButton>}
           <ConfirmButton className="btn ghost sm" confirmText="Удалить колонию?" onConfirm={() => void perform(deleteColony(colony.id), `Колония «${colony.name}» удалена`)}>Удалить</ConfirmButton>
         </div>
       )}
@@ -109,17 +115,18 @@ export function ColoniesPage() {
   const admin = d.isAdmin;
   const colonies = [...d.colonies].sort((a, b) => a.created - b.created);
   const hide = spin && me ? me.id : '';
+  const spinnable = colonies.filter(c => !c.linked); // colonies from the game take no part in the roulette
   const placed = new Set(colonies.flatMap(c => c.members));
   const mine = me ? colonies.find(c => c.members.includes(me.id)) : undefined;
   const waiting = d.players.filter(p => !p.admin && !placed.has(p.id)).sort(byName);
-  const total = colonies.reduce((n, c) => n + c.members.filter(id => id !== hide).length, 0);
+  const total = spinnable.reduce((n, c) => n + c.members.filter(id => id !== hide).length, 0);
 
   const doSpin = async () => {
     setBusy(true);
     const r = await perform(spinColony());
     setBusy(false);
     const target = r?.colony;
-    if (target) setSpin({ target, colonies: [...r.colonies].sort((a, b) => a.created - b.created) });
+    if (target) setSpin({ target, colonies: r.colonies.filter(c => !c.linked).sort((a, b) => a.created - b.created) });
   };
   const finish = () => {
     const c = spin?.colonies.find(x => x.id === spin.target);
@@ -131,8 +138,8 @@ export function ColoniesPage() {
     <>
       <section className="card spin-panel">
         <h2>Колонии</h2>
-        {!colonies.length ? (
-          <p className="muted">{admin ? 'Создайте хотя бы две колонии ниже, и игроки смогут крутить.' : 'Админ ещё не создал колонии.'}</p>
+        {!spinnable.length ? (
+          <p className="muted">{colonies.length ? 'Состав колоний берётся из игры, рулетка не нужна.' : admin ? 'Создайте хотя бы две колонии ниже, и игроки смогут крутить.' : 'Админ ещё не создал колонии.'}</p>
         ) : (
           <>
             <p className="muted">
@@ -155,13 +162,15 @@ export function ColoniesPage() {
             )}
           </>
         )}
-        {colonies.length > 0 && (
+        {spinnable.length > 0 && (
           <p className="muted small">
             Распределено {total} {plural(total, ['игрок', 'игрока', 'игроков'])}
             {waiting.length > 0 && <> · ещё не крутили: {waiting.length}</>}
           </p>
         )}
       </section>
+
+      {admin && <ColonyRequests d={d} color={PALETTE.find(c => !colonies.some(x => x.color === c)) ?? PALETTE[0]} />}
 
       {colonies.length > 0 && (
         <div className="colonies">
@@ -171,7 +180,7 @@ export function ColoniesPage() {
         </div>
       )}
 
-      {waiting.length > 0 && colonies.length > 0 && (
+      {waiting.length > 0 && spinnable.length > 0 && (
         <section className="card">
           <h3>Ещё не крутили</h3>
           <div className="who-chips">
@@ -182,7 +191,7 @@ export function ColoniesPage() {
                 {admin && (
                   <select className="chip-select" aria-label={`Отправить ${p.name} в колонию`} value="" onChange={e => void perform(moveToColony(p.id, e.target.value), `${p.name} добавлен`)}>
                     <option value="">→</option>
-                    {colonies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {spinnable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 )}
               </span>
@@ -195,7 +204,7 @@ export function ColoniesPage() {
         <section className="card">
           <h3>Управление</h3>
           <NewColonyForm used={colonies.map(c => c.color)} />
-          {colonies.length > 0 && (
+          {spinnable.length > 0 && (
             <div className="bact">
               <button
                 type="button"
@@ -208,7 +217,7 @@ export function ColoniesPage() {
               </button>
               <ConfirmButton
                 className="btn ghost"
-                disabled={!placed.size}
+                disabled={!total}
                 confirmText="Сбросить всех?"
                 onConfirm={async () => {
                   const r = await perform(resetColonies());
