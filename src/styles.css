@@ -422,4 +422,7 @@ kbd { padding: 0 6px; font: inherit; font-size: 14px; border: 2px solid var(--so
 /* inactive builds */
 .off-note { margin: 8px 0; }
 .off-builds > .builds { margin-top: 12px; }
-@media (max-width: 600px) { .task-build { padding-left: 8px; } }
+@media (max-width: 600px) {
+  .task-build { padding-left: 8px; }
+  .card.off-builds { padding: 0; border: 0; background: none; box-shadow: none; }
+}
