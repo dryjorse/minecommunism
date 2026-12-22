@@ -34,7 +34,7 @@ export function PlayersPage() {
       <p className="muted">Каждый игрок регистрируется сам на вкладке «Мои задания» или в моде для Minecraft.</p>
       <ul className="plist">
         {players.map(pl => {
-          const its = data.items.filter(i => data.ownerOf(i) === pl.id);
+          const its = data.tasks.filter(i => data.ownerOf(i) === pl.id);
           const p = progressOf(its);
           const colony = data.colonies.find(c => c.members.includes(pl.id));
           const secret = !data.me || (!data.isAdmin && !!colony && !colony.members.includes(data.me.id));

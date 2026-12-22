@@ -151,7 +151,7 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
             <input type="checkbox" checked={item.done} onChange={e => void perform(setDone(item.id, e.target.checked))} />
             Сдано
           </label>
-        ) : !owner && d.me && !temp && !manage ? (
+        ) : !owner && d.me && !temp && !manage && !d.buildById.get(item.buildId)?.off ? (
           <button type="button" className="btn sm" onClick={() => void perform(takeItem(item.id, d.me!.id), 'Доля ваша')}>Взять себе</button>
         ) : null}
       </div>

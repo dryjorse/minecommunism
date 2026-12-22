@@ -248,6 +248,8 @@ const inColony = (bl, pid) => !bl.colonyId || !!colony(bl.colonyId)?.members.inc
 const canSee = (u, bl) => !!u && !!bl && (!!u.admin || inColony(bl, u.id));
 /** who marks crafted things: whoever manages the build, and its members */
 const canMark = (u, bl) => canManage(u, bl) || (canSee(u, bl) && (bl.members || []).includes(u.id));
+/** `off`: an inactive build. Its shares and marks stay as they are, nobody marks or takes anything, and tasks leave it out. */
+const OFF = 'Постройка неактивна, отмечать нельзя';
 const canManage = (u, bl) => !!u && !!bl && (!!u.admin || (!!bl.colonyId && colony(bl.colonyId)?.owner === u.id));
 /** may this player hold shares of the build */
 const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
@@ -727,6 +729,7 @@ async function api(req, res, url) {
     if (!canSee(u, bl)) return err(res, 404, 'Ресурс не найден');
     if (m === 'PATCH' && p[2] === 'progress') {
       if (!(canManage(u, bl) || i.assignee === u.id)) return err(res, 403, 'Это не ваше задание');
+      if (bl.off) return err(res, 409, OFF);
       if ('gathered' in b) { const g = int(b.gathered); if (g === null) return err(res, 400, 'Плохое число'); i.gathered = g; }
       if ('done' in b) { i.done = !!b.done; if (i.done && i.gathered < i.needed) i.gathered = i.needed; }
       save(); return ok();
@@ -734,6 +737,7 @@ async function api(req, res, url) {
     if (m === 'POST' && p[2] === 'take') {
       if (i.assignee) return err(res, 409, 'Этот ресурс уже кто-то взял');
       if (!eligible(bl, u.id)) return err(res, 403, 'Вы не в этой колонии');
+      if (bl.off) return err(res, 409, OFF);
       i.assignee = u.id; addMember(bl, u.id); save(); return ok();
     }
   }
@@ -762,6 +766,7 @@ async function api(req, res, url) {
     if (!canSee(u, bl)) return err(res, 404, 'Постройка не найдена');
     if (m === 'PATCH' && p[2] === 'goals' && p[3] && p[4] === 'made') {
       if (!canMark(u, bl)) return err(res, 403, 'Отмечать могут участники постройки');
+      if (bl.off) return err(res, 409, OFF);
       const g = bl.goals.find(x => x.id === p[3]); if (!g) return err(res, 404, 'Вещь не найдена');
       if (!hasRecipe(resKey(g.name))) return err(res, 400, 'Эту вещь отмечают ниже, в таблице сырья');
       const made = int(b.made); if (made === null) return err(res, 400, 'Плохое число');
@@ -777,6 +782,7 @@ async function api(req, res, url) {
         if (c && !bl.members.length) bl.members = [...c.members];
       }
       if ('name' in b) { const name = str(b.name, 1, 80); if (!name) return err(res, 400, 'Название: до 80 символов'); bl.name = name; }
+      if ('off' in b) { if (b.off) bl.off = true; else delete bl.off; }
       if ('desc' in b) bl.desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
       save(); return ok();
     }

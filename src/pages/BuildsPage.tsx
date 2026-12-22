@@ -63,13 +63,20 @@ export function BuildsPage() {
   if (!data.me) return <Empty title="Постройки видны после входа"><Link to="/my">Войдите</Link>, чтобы увидеть общие постройки и постройки своей колонии.</Empty>;
   const canCreate = data.isAdmin || !!data.myColony;
   const builds = [...data.builds].sort(byCreated);
+  const active = builds.filter(b => !b.off), off = builds.filter(b => b.off);
   return (
     <>
       {canCreate && <NewBuildForm />}
-      {builds.length ? (
-        <div className="builds">{builds.map(b => <BuildCard key={b.id} build={b} />)}</div>
-      ) : (
+      {active.length > 0 && <div className="builds">{active.map(b => <BuildCard key={b.id} build={b} />)}</div>}
+      {!builds.length && (
         <Empty title="Построек пока нет">{canCreate ? 'Создайте первую постройку выше.' : 'Их добавит админ или владелец вашей колонии.'}</Empty>
+      )}
+      {builds.length > 0 && !active.length && <Empty title="Активных построек нет">Неактивные лежат ниже.</Empty>}
+      {off.length > 0 && (
+        <details className="card off-builds">
+          <summary>Неактивные ({off.length})</summary>
+          <div className="builds">{off.map(b => <BuildCard key={b.id} build={b} />)}</div>
+        </details>
       )}
     </>
   );

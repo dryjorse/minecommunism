@@ -55,7 +55,7 @@ export function addBuild(name: string, desc: string, colonyId: string) {
   const b: Build = { id: tempId(), name: name.trim(), desc: desc.trim(), created: Date.now(), members: [], colonyId, goals: [], craft: { steps: [], roots: [], stale: false } };
   return runAction(post('/api/builds', { name, desc, colonyId }), s => ({ ...s, builds: [...s.builds, b] }));
 }
-export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc' | 'colonyId'>>) =>
+export const editBuild = (id: string, p: Partial<Pick<Build, 'name' | 'desc' | 'colonyId' | 'off'>>) =>
   runAction(patch(`/api/builds/${enc(id)}`, p), s => mapBuild(s, id, b => ({ ...b, ...p })));
 export const deleteBuild = (id: string) =>
   runAction(del(`/api/builds/${enc(id)}`), s => ({

@@ -20,7 +20,7 @@ export function ItemRow({ shares }: { shares: Item[] }) {
       <ItemIcon name={item.resource} />
       <div className="nm">
         <b>{item.resource}</b>
-        <small>{data.buildById.get(item.buildId)?.name} · нужно {stacks(item.needed)}</small>
+        <small>нужно {stacks(item.needed)}</small>
       </div>
       {canProg ? <GatheredStepper item={item} full change={f => changeGatheredTogether(ids, f)} /> : <div className="count"><b>{item.gathered}</b> / {item.needed}</div>}
       <Tag tone={status.tone}>{status.label}</Tag>

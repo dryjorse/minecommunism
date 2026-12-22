@@ -7,6 +7,8 @@ export interface Build {
   members: string[];
   /** '' = shared by everyone signed in; otherwise only this colony and the admin receive it */
   colonyId: string;
+  /** inactive: left out of tasks, nothing can be marked or taken */
+  off?: boolean;
   /** things to craft; the server keeps raw-resource shares in line with them */
   goals: Goal[];
   craft: Craft;

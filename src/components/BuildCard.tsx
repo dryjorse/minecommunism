@@ -74,7 +74,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
 
   const title = <h2>{build.name}</h2>;
   return (
-    <article className={`card build${temp ? ' temp' : ''}`}>
+    <article className={`card build${temp ? ' temp' : ''}${build.off ? ' off' : ''}`}>
       <div className="bh">
         <div className="bh-text">
           {admin ? (
@@ -94,6 +94,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         </div>
         <b className="pct">{pct(p)}</b>
       </div>
+      {build.off && <p className="off-note"><span className="badge">Неактивна</span> Её ресурсов нет в заданиях, отмечать собранное нельзя.</p>}
       <ProgressBar value={p} label={`Готовность: ${build.name}`} />
       <p className="muted small meta">
         {data.isAdmin && !temp ? (
@@ -139,6 +140,14 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
             >
               Распределить заново
             </ConfirmButton>
+            <button
+              type="button"
+              className={build.off ? 'btn go' : 'btn'}
+              title={build.off ? 'Вернуть её ресурсы в задания игроков' : 'Убрать её ресурсы из заданий. Доли и собранное сохранятся.'}
+              onClick={() => void perform(editBuild(build.id, { off: !build.off }), build.off ? `«${build.name}» снова активна` : `«${build.name}» теперь неактивна`)}
+            >
+              {build.off ? 'Сделать активной' : 'Сделать неактивной'}
+            </button>
             <ConfirmButton onConfirm={() => void perform(deleteBuild(build.id), 'Постройка удалена')}>Удалить постройку</ConfirmButton>
           </div>
         </>

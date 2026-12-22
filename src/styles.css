@@ -408,3 +408,18 @@ kbd { padding: 0 6px; font: inherit; font-size: 14px; border: 2px solid var(--so
 .req-diff { margin: 8px 0 0; padding-left: 20px; }
 .req-diff .bad, .req-bad { color: light-dark(#b02a17, #ff9a88); }
 .pl-text > .badge { align-self: flex-start; }
+
+/* tasks of one build on «Мои задания» */
+.task-build { margin-top: 14px; border-left: 6px solid var(--gold); padding-left: 12px; }
+.task-build > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-height: 32px; cursor: pointer; list-style: none; }
+.task-build > summary::-webkit-details-marker { display: none; }
+.task-build > summary::before { content: '▶'; font-size: 12px; }
+.task-build[open] > summary::before { content: '▼'; }
+.task-build > summary > b:first-of-type { font-family: var(--pixel); font-size: 20px; overflow-wrap: anywhere; }
+.task-build > summary > .pct { margin-left: auto; }
+.task-build > .list { margin-top: 6px; }
+
+/* inactive builds */
+.off-note { margin: 8px 0; }
+.off-builds > .builds { margin-top: 12px; }
+@media (max-width: 600px) { .task-build { padding-left: 8px; } }

@@ -47,6 +47,8 @@ public final class Model {
     public static class Build {
         public String id, name, desc, colonyId;
         public double created;
+        /** inactive: left out of tasks, nothing can be marked or taken */
+        public boolean off;
         public List<String> members;
         public List<Goal> goals;
         public Craft craft;

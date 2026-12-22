@@ -236,11 +236,12 @@ public class ChecklistScreen extends ManageScreen {
 
     private int my(int x, int y, int cw) {
         List<Model.Item> all = new ArrayList<>();
-        for (Model.Item i : s.items) if (mine(i)) all.add(i);
+        List<Model.Item> tasks = activeItems();
+        for (Model.Item i : tasks) if (mine(i)) all.add(i);
         List<String> order = s.builds.stream().map(b -> b.id).toList();
         all.sort(Comparator.<Model.Item>comparingInt(i -> order.indexOf(i.buildId)).thenComparingDouble(i -> i.created));
         List<List<Model.Item>> active = tasks(all.stream().filter(i -> !i.done).toList()), done = tasks(all.stream().filter(i -> i.done).toList());
-        long free = s.items.stream().filter(i -> !i.done && owner(i).isEmpty()).count();
+        long free = tasks.stream().filter(i -> !i.done && owner(i).isEmpty()).count();
         double p = progress(all);
 
         y = card(x, y, cw, line, y1 -> {
@@ -254,7 +255,7 @@ public class ChecklistScreen extends ManageScreen {
         }) + 8;
         for (Store.Sent c : store.colonies()) y = colonyCard(c, x, y, cw) + 8;
 
-        if (!active.isEmpty()) y = card(x, y, cw, line, y1 -> taskList("Нужно добыть", active, x, y1, cw)) + 8;
+        if (!active.isEmpty()) y = card(x, y, cw, line, y1 -> taskList("Нужно добыть", active, all, x, y1, cw)) + 8;
         else {
             String title = all.isEmpty() ? "Заданий пока нет" : "Всё сдано!";
             String text = all.isEmpty() ? "Ресурсы распределит админ или владелец вашей колонии." : "Отличная работа.";
@@ -266,7 +267,7 @@ public class ChecklistScreen extends ManageScreen {
         }
         if (!done.isEmpty()) y = card(x, y, cw, line, y1 -> {
             int y2 = fold("my-done", "Сдано (" + done.size() + ")", x + 10, y1, cw - 20);
-            return toggled.getOrDefault("my-done", false) ? taskRows(done, x, y2, cw) : y2;
+            return toggled.getOrDefault("my-done", false) ? taskRows("done", done, all, x, y2, cw) : y2;
         }) + 8;
         return y;
     }
@@ -292,20 +293,35 @@ public class ChecklistScreen extends ManageScreen {
         });
     }
 
-    @Override int fold(String id, String label, int x, int y, int cw) {
-        boolean on = toggled.getOrDefault(id, false);
+    @Override int fold(String id, String label, int x, int y, int cw) { return fold(id, label, false, x, y, cw); }
+    private int fold(String id, String label, boolean open, int x, int y, int cw) {
+        boolean on = toggled.getOrDefault(id, open);
         text((on ? "▼ " : "▶ ") + label, x, y + 2, over(x, y, cw, 13) ? ink : mut);
         hit(x, y, cw, 13, () -> { click(); toggled.put(id, !on); });
         return y + 13;
     }
 
-    private int taskList(String title, List<List<Model.Item>> list, int x, int y, int cw) {
+    private int taskList(String title, List<List<Model.Item>> list, List<Model.Item> all, int x, int y, int cw) {
         big(title, x + 10, y, 1.4f, ink, false);
-        return taskRows(list, x, y + 17, cw);
+        return taskRows("todo", list, all, x, y + 17, cw);
     }
-    private int taskRows(List<List<Model.Item>> list, int x, int y, int cw) {
-        for (List<Model.Item> t : list) y = task(t, x + 8, y, cw - 16) + 4;
-        return y - 4;
+    /** Tasks under the name of their build. `all`: everything I have, handed in or not, for the percentage. */
+    private int taskRows(String part, List<List<Model.Item>> list, List<Model.Item> all, int x, int y, int cw) {
+        Map<String, List<List<Model.Item>>> byBuild = new LinkedHashMap<>();
+        for (List<Model.Item> t : list) byBuild.computeIfAbsent(t.get(0).buildId, k -> new ArrayList<>()).add(t);
+        for (var e : byBuild.entrySet()) {
+            Model.Build b = buildById.get(e.getKey());
+            int n = e.getValue().size(), top = y;
+            String id = "tasks:" + part + ":" + e.getKey(), p = pct(progress(all.stream().filter(i -> i.buildId.equals(e.getKey())).toList()));
+            String info = n + " " + plural(n, "ресурс", "ресурса", "ресурсов") + " · " + p;
+            rect(x + 8, y, cw - 16, 14, soft);
+            text(info, x + cw - 12 - width(info), y + 3, mut);
+            y = fold(id, fit(b == null ? "" : b.name, cw - 50 - width(info)), true, x + 14, y + 1, cw - 28) + 3;
+            if (toggled.getOrDefault(id, true)) for (List<Model.Item> t : e.getValue()) y = task(t, x + 12, y, cw - 20) + 4;
+            rect(x + 8, top, 2, y - top - 4, GOLD);
+            y += 4;
+        }
+        return y - 8;
     }
 
     private int task(List<Model.Item> shares, int x, int y, int cw) {
@@ -321,8 +337,7 @@ public class ChecklistScreen extends ManageScreen {
         text(st.label, x + cw - 6 - sw, y + 5, st.color);
         int tx = x + 28;
         textFit(first.resource, tx, y + 4, x + cw - 14 - sw - tx, ink);
-        Model.Build b = buildById.get(first.buildId);
-        textFit((b == null ? "" : b.name + " · ") + "нужно " + stacks(need), tx, y + 14, cw - 34, mut);
+        textFit("нужно " + stacks(need), tx, y + 14, cw - 34, mut);
         int cy = y + 25, cx = counter("t:" + first.id, have, Integer.MAX_VALUE, x + 7, cy, v -> setTogether(shares, v));
         String of = "/ " + need;
         text(of, cx + 4, cy + 4, mut);
@@ -353,7 +368,15 @@ public class ChecklistScreen extends ManageScreen {
             big("Построек пока нет", x + 10, y1, 1.4f, ink, false);
             return wrap(canCreate() ? "Создайте первую постройку выше." : "Их добавит админ или владелец вашей колонии.", x + 10, y1 + 16, cw - 20, mut);
         });
-        for (Model.Build b : s.builds.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList()) {
+        List<Model.Build> sorted = s.builds.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList(), off = sorted.stream().filter(b -> b.off).toList();
+        y = buildCards(sorted.stream().filter(b -> !b.off).toList(), x, y, cw);
+        if (off.isEmpty()) return y;
+        y = fold("off-builds", "Неактивные (" + off.size() + ")", x + 2, y, cw - 4) + 6;
+        return toggled.getOrDefault("off-builds", false) ? buildCards(off, x, y, cw) : y;
+    }
+
+    private int buildCards(List<Model.Build> list, int x, int y, int cw) {
+        for (Model.Build b : list) {
             int top = y;
             List<Model.Item> its = itemsOf(b);
             boolean hot = over(x, top, cw, 48);
@@ -371,6 +394,7 @@ public class ChecklistScreen extends ManageScreen {
         big(fit(b.name, Math.round(tw / 1.4f)), x + 10, y, 1.4f, ink, false);
         y += 15;
         if (b.desc != null && !b.desc.isEmpty()) y = wrap(b.desc, x + 10, y, cw - 20, mut) + 1;
+        if (b.off) y = wrap("Неактивна: её ресурсов нет в заданиях, отмечать собранное нельзя.", x + 10, y, cw - 20, mid) + 1;
         bar(x + 10, y, cw - 20, 7, p);
         textFit(summary(b, its), x + 10, y + 11, cw - 20, mut);
         return y + 20;
@@ -412,7 +436,7 @@ public class ChecklistScreen extends ManageScreen {
         String r = "готово " + ready + " из " + list.size();
         text(r, x + cw - width(r), y + 2, ready == list.size() ? ok : mut);
         y += 14;
-        boolean mark = manages(b) || b.members.contains(s.me.id);
+        boolean mark = !b.off && (manages(b) || b.members.contains(s.me.id));
         int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, gh = mark ? 66 : 48;
         for (int k = 0; k < list.size(); k++) {
             if (k > 0 && k % cols == 0) y += gh + 6;
@@ -556,7 +580,7 @@ public class ChecklistScreen extends ManageScreen {
 
     private int share(Model.Build b, Model.Item i, int x, int y, int cw) {
         String who = owner(i);
-        boolean me = mine(i), can = !who.isEmpty() && (me || manages(b));
+        boolean me = mine(i), can = !b.off && !who.isEmpty() && (me || manages(b));
         rect(x, y, cw, 21, me ? grass & 0xFFFFFF | 0x30000000 : bg);
         rect(x, y + 20, cw, 1, soft);
         int nx = x + 16, right = x + cw - 4;
@@ -598,7 +622,7 @@ public class ChecklistScreen extends ManageScreen {
         return y + 21;
     }
 
-    private boolean canTake(Model.Build b) { return eligible(b, s.me.id); }
+    private boolean canTake(Model.Build b) { return !b.off && eligible(b, s.me.id); }
 
     // ---------- scrolling and keys
 

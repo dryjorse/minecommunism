@@ -55,6 +55,11 @@ abstract class ManageScreen extends Ui {
         Model.Colony c = colony(b.colonyId);
         return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(playerId);
     }
+    /** Shares of active builds: what counts as tasks. */
+    List<Model.Item> activeItems() {
+        Set<String> off = s.builds.stream().filter(b -> b.off).map(b -> b.id).collect(java.util.stream.Collectors.toSet());
+        return s.items.stream().filter(i -> !off.contains(i.buildId)).toList();
+    }
     List<Model.Item> itemsOf(Model.Build b) { return s.items.stream().filter(i -> i.buildId.equals(b.id)).toList(); }
 
     // ---------- actions and what they answer
@@ -227,6 +232,10 @@ abstract class ManageScreen extends Ui {
         f.place(aw);
         confirm(again, "Распределить заново", "Точно перераспределить?", f.x, f.y, Look.PLAIN, !its.isEmpty() && !working, () -> distribute(b, "all"));
         tip(f.x, f.y, aw, BTN_H, "Собрать доли, по которым ещё ничего не собрано, и раздать заново");
+        String turn = b.off ? "Сделать активной" : "Сделать неактивной";
+        f.place(buttonWidth(turn));
+        button(turn, f.x, f.y, b.off ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/builds/" + b.id, Map.of("off", !b.off), r -> "«" + b.name + (b.off ? "» снова активна" : "» теперь неактивна"), null));
+        tip(f.x, f.y, buttonWidth(turn), BTN_H, b.off ? "Вернуть её ресурсы в задания игроков" : "Убрать её ресурсы из заданий. Доли и собранное сохранятся.");
         f.place(confirmWidth(gone, "Удалить постройку", "Точно удалить?"));
         confirm(gone, "Удалить постройку", "Точно удалить?", f.x, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id, null, r -> "Постройка удалена", r -> leaveBuild("")));
         return f.y + BTN_H;
@@ -437,7 +446,7 @@ abstract class ManageScreen extends Ui {
     }
 
     private int player(Model.Player p, int x, int y, int cw) {
-        List<Model.Item> its = s.items.stream().filter(i -> p.id.equals(owner(i))).toList();
+        List<Model.Item> its = activeItems().stream().filter(i -> p.id.equals(owner(i))).toList();
         Model.Colony c = s.colonies.stream().filter(k -> k.members.contains(p.id)).findFirst().orElse(null);
         boolean secret = !s.me.admin && c != null && !c.members.contains(s.me.id);
         rect(x, y, cw, 1, soft);

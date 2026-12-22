@@ -15,6 +15,8 @@ export interface Data extends AppState {
   canMark: (b: Build) => boolean;
   /** may this player hold shares of the build */
   eligible: (b: Build, playerId: string) => boolean;
+  /** shares of active builds: what counts as tasks */
+  tasks: Item[];
   /** the item's player id, '' if free or the player was removed */
   ownerOf: (i: Item) => string;
   /** may the viewer change gathered/done on this item */
@@ -41,10 +43,11 @@ export function useData() {
       colonyById,
       myColony,
       canManage,
-      canMark: b => !!s.me && (canManage(b.id) || b.members.includes(s.me.id)),
+      tasks: s.items.filter(i => !buildById.get(i.buildId)?.off),
+      canMark: b => !!s.me && !b.off && (canManage(b.id) || b.members.includes(s.me.id)),
       eligible: (b, pid) => !b.colonyId || !!colonyById.get(b.colonyId)?.members.includes(pid),
       ownerOf,
-      canProgress: i => !!s.me && !!ownerOf(i) && (canManage(i.buildId) || ownerOf(i) === s.me.id),
+      canProgress: i => !!s.me && !buildById.get(i.buildId)?.off && !!ownerOf(i) && (canManage(i.buildId) || ownerOf(i) === s.me.id),
     };
   }, [s]);
   return { query, data };
