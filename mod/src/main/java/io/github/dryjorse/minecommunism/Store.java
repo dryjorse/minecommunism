@@ -167,13 +167,16 @@ public final class Store {
         }));
     }
 
-    private CompletableFuture<Void> write(String method, String path, Object body) {
+    /** A change made by the site first and shown after its answer. Errors are already reported to the window. */
+    CompletableFuture<Model.State> act(String method, String path, Object body) { return write(method, path, body); }
+
+    private CompletableFuture<Model.State> write(String method, String path, Object body) {
         Api a = api;
         long n = ++asked;
-        CompletableFuture<Void> out = new CompletableFuture<>();
+        CompletableFuture<Model.State> out = new CompletableFuture<>();
         a.send(method, path, body).whenComplete((s, e) -> main(() -> {
-            if (a != api || phase != Phase.READY) return;
-            if (e == null) { out.complete(null); accept(s, n); }
+            if (a != api || phase != Phase.READY) { out.cancel(false); return; }
+            if (e == null) { out.complete(s); accept(s, n); }
             else { out.completeExceptionally(e); onError.accept(Api.failure(e).getMessage()); fetch(); }
         }));
         return out;

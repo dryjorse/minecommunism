@@ -26,6 +26,7 @@ import java.util.List;
 /**
  * Not part of the mod's jar. With -Pshots=script.txt the game opens the window, follows the script and quits.
  * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | scroll N | build ID | my | close | open
+ * tab MY|BUILDS|CRAFTS|PLAYERS | on LABEL (clicks a visible button, option or field) | clip FILE, saveclip FILE (clipboard)
  * colony NAME NICK:RANK... (founds a MineColonies colony, or adds the players to it; ranks: 1 officer, 2 friend, 3 neutral, 4 hostile)
  * world (creates and enters a flat world) | press CODE (through the game's own keyboard handler)
  */
@@ -61,6 +62,10 @@ public final class Shots {
             case "key" -> screen.keyPressed(Integer.parseInt(a), 0, 0);
             case "scroll" -> screen.mouseScrolled(0, 0, -Double.parseDouble(a));
             case "build" -> screen.show(a, 0);
+            case "tab" -> screen.tab(a);
+            case "on" -> { if (!screen.clickOn(a.replace("last ", ""), a.startsWith("last "))) MineCommunism.LOG.error("[shots] NOT FOUND: {}", a); }
+            case "clip" -> mc.keyboardHandler.setClipboard(Files.readString(Path.of(a)));
+            case "saveclip" -> Files.writeString(Path.of(a), mc.keyboardHandler.getClipboard());
             case "my" -> screen.show(null, 0);
             case "close" -> mc.setScreen(new TitleScreen());
             case "open" -> open(mc);

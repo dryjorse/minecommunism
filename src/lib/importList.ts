@@ -1,3 +1,4 @@
+import template from '../../shared/import-prompt.txt?raw';
 import type { Recipe } from '../api/types';
 import { knownNames, nameKey } from './resources';
 
@@ -7,21 +8,7 @@ export type Parsed = { build: string; rows: ImportRow[] } | { error: string };
 export const MAX_ROWS = 200;
 
 /** What to send to a neural network together with the screenshot. */
-export const importPrompt = (recipes: Recipe[]) => `На скриншоте список ресурсов для постройки в Minecraft. Перепиши его в JSON.
-
-Ответь только JSON, без пояснений:
-{"build":"Название постройки","items":[{"name":"Воронка","qty":5}]}
-
-Правила:
-1. name: русское название предмета из Minecraft. Если предмет есть в списке названий ниже, пиши точно как там.
-2. qty: целое число в штуках. Стаки переведи в штуки: обычно 64, у предметов вроде табличек и жемчуга Края 16, у инструментов 1. Шалкер = 27 стаков.
-3. Если есть колонки «всего» и «не хватает», бери «всего».
-4. Перепиши все строки. Одинаковые предметы сложи.
-5. Не раскладывай предметы на ингредиенты и ничего не добавляй от себя.
-6. Если число или предмет плохо видно, добавь в строку "unsure": true.
-7. Если названия постройки нет, оставь "build": "".
-
-Названия на сайте: ${knownNames(recipes).join(', ')}.`;
+export const importPrompt = (recipes: Recipe[]) => template.trim().replace('{names}', () => knownNames(recipes).join(', '));
 
 function readJson(text: string): unknown {
   const t = text.replace(/[“”„«»]/g, '"').replace(/\u00a0/g, ' ');

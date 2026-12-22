@@ -15,10 +15,17 @@ import net.minecraft.world.item.Items;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Names on the site are plain Russian words. Here they get the site's colours and the game's items. */
 final class Names {
@@ -41,6 +48,7 @@ final class Names {
     }
 
     private static final Map<String, Integer> COLORS = new LinkedHashMap<>();
+    private static final List<String> PRESETS = new ArrayList<>();
     private static Map<String, Item> items;
     private static final Map<String, ItemStack> FOUND = new HashMap<>();
 
@@ -77,10 +85,31 @@ final class Names {
         for (Item i : BuiltInRegistries.ITEM) {
             String n = lang.get(i.getDescriptionId());
             if (n == null || i == Items.AIR) continue;
+            TITLES.put(i, n);
             // the game itself wins over other mods' things with the same name
             if ("minecraft".equals(BuiltInRegistries.ITEM.getKey(i).getNamespace())) out.put(key(n), i); else out.putIfAbsent(key(n), i);
         }
         ALIAS.forEach((n, id) -> out.put(n, BuiltInRegistries.ITEM.get(new ResourceLocation(id))));
+        return out;
+    }
+
+    private static final Map<Item, String> TITLES = new HashMap<>();
+
+    /** Every name the site knows: raw resources, crafted things and their ingredients. */
+    static List<String> known(List<Model.Recipe> recipes) {
+        if (COLORS.isEmpty()) loadColors();
+        Set<String> out = new TreeSet<>(Collator.getInstance(Locale.forLanguageTag("ru")));
+        out.addAll(PRESETS);
+        for (Model.Recipe r : recipes) { out.add(r.name); for (Model.Amount a : r.from) out.add(a.name); }
+        return List.copyOf(out);
+    }
+
+    /** The names above, then the game's other items, for hints while typing. */
+    static List<String> hints(Collection<String> known) {
+        List<String> out = new ArrayList<>(known);
+        Set<Item> have = new HashSet<>();
+        for (String n : known) have.add(item(n).getItem());
+        TITLES.entrySet().stream().filter(e -> !have.contains(e.getKey())).map(Map.Entry::getValue).distinct().sorted().forEach(out::add);
         return out;
     }
 
@@ -99,6 +128,7 @@ final class Names {
         try (Reader in = new InputStreamReader(Names.class.getResourceAsStream("/assets/minecommunism/resources.json"), StandardCharsets.UTF_8)) {
             for (JsonElement e : JsonParser.parseReader(in).getAsJsonArray()) {
                 JsonArray r = e.getAsJsonArray();
+                PRESETS.add(r.get(0).getAsString());
                 COLORS.put(r.get(0).getAsString().toLowerCase(Locale.ROOT), hex(r.get(1).getAsString()));
             }
         } catch (Exception e) {

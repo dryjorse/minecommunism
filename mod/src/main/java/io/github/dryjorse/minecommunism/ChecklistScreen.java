@@ -20,32 +20,25 @@ import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** The site's «Мои задания» and «Постройки» inside the game. */
-public class ChecklistScreen extends Ui {
+public class ChecklistScreen extends ManageScreen {
     static final int STACK = 64, SMALL = 10, FOLD_FROM = 8;
-    enum Tab { MY("Мои задания"), BUILDS("Постройки"); final String label; Tab(String l) { label = l; } }
+    enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
 
     // where the player was is remembered between openings
     private static Tab tab = Tab.MY;
-    private static String buildId = "";
     private static final Map<String, Boolean> toggled = new HashMap<>();
 
-    private final Store store = Store.get();
     private final KeyMapping key;
     private int x0, y0, w, h, headH;
     private double scroll;
     private int contentH;
-    private String toast = "";
-    private long toastUntil;
-    private Model.State s;
-    private final Map<String, Model.Player> playerById = new HashMap<>();
-    private final Map<String, Model.Build> buildById = new HashMap<>();
     private Model.State indexed;
 
     public ChecklistScreen(KeyMapping key) {
         super(Component.literal("Чек-лист построек"));
         this.key = key;
         theme(MineCommunism.DARK.get());
-        store.opened(m -> { toast = m; toastUntil = Util.getMillis() + 5000; });
+        store.opened(m -> say(m, true, null));
     }
 
     @Override protected void init() {
@@ -58,6 +51,7 @@ public class ChecklistScreen extends Ui {
 
     /** for automatic screenshots */
     public void show(String build, double scrollTo) { tab = build == null ? Tab.MY : Tab.BUILDS; buildId = build == null ? "" : build; scroll = scrollTo; }
+    public void tab(String name) { tab = Tab.valueOf(name); buildId = ""; scroll = 0; }
     public void open(String toggleKey) { toggled.put(toggleKey, true); }
 
     // ---------- frame
@@ -76,6 +70,8 @@ public class ChecklistScreen extends Ui {
         int y = top + 8 - (int) scroll, end;
         if (s == null) end = signIn(x, y, cw);
         else if (tab == Tab.MY) end = my(x, y, cw);
+        else if (tab == Tab.CRAFTS) end = crafts(x, y, cw);
+        else if (tab == Tab.PLAYERS) end = players(x, y, cw);
         else {
             Model.Build b = buildById.get(buildId);
             end = b == null ? builds(x, y, cw) : build(b, x, y, cw);
@@ -89,22 +85,18 @@ public class ChecklistScreen extends Ui {
             box(x0 + w - 8, by, 8, bh, btn, line);
             hit(x0 + w - 8, top, 8, view, () -> scrollTo(my));
         }
-        if (Util.getMillis() < toastUntil) {
-            graphics.pose().pushPose();
-            graphics.pose().translate(0, 0, 350); // above item icons
-            int tw = Math.min(w - 20, width(toast) + 16), tx = x0 + (w - tw) / 2;
-            box(tx, bottom - 26, tw, 18, RED, line);
-            text(fit(toast, tw - 10), tx + 8, bottom - 21, WHITE);
-            graphics.pose().popPose();
-        }
-        end();
+        toast(x0 + 10, bottom - 28, w - 20);
+        end(mouseX, mouseY);
     }
+
+    @Override void leaveBuild(String id) { tab = Tab.BUILDS; buildId = id; scroll = 0; }
 
     private void index() {
         indexed = s;
         playerById.clear(); buildById.clear();
         for (Model.Player p : s.players) playerById.put(p.id, p);
         for (Model.Build b : s.builds) buildById.put(b.id, b);
+        reindex();
     }
 
     private void header() {
@@ -212,13 +204,8 @@ public class ChecklistScreen extends Ui {
     static String pct(double p) { return Math.round(p * 100) + "%"; }
     static int left(List<Model.Item> its) { int n = 0; for (Model.Item i : its) if (!i.done) n += Math.max(0, i.needed - i.gathered); return n; }
 
-    private String owner(Model.Item i) { return i.assignee != null && playerById.containsKey(i.assignee) ? i.assignee : ""; }
+    @Override String owner(Model.Item i) { return i.assignee != null && playerById.containsKey(i.assignee) ? i.assignee : ""; }
     private boolean mine(Model.Item i) { return s.me.id.equals(i.assignee); }
-    private boolean manages(Model.Build b) {
-        if (s.me.admin) return true;
-        return b != null && s.colonies.stream().anyMatch(c -> c.id.equals(b.colonyId) && s.me.id.equals(c.owner));
-    }
-    private Model.Colony colony(String id) { return s.colonies.stream().filter(c -> c.id.equals(id)).findFirst().orElse(null); }
 
     /** Shares of the same resource in the same build are one task; the site keeps them apart. */
     private static List<List<Model.Item>> tasks(List<Model.Item> its) {
@@ -305,7 +292,7 @@ public class ChecklistScreen extends Ui {
         });
     }
 
-    private int fold(String id, String label, int x, int y, int cw) {
+    @Override int fold(String id, String label, int x, int y, int cw) {
         boolean on = toggled.getOrDefault(id, false);
         text((on ? "▼ " : "▶ ") + label, x, y + 2, over(x, y, cw, 13) ? ink : mut);
         hit(x, y, cw, 13, () -> { click(); toggled.put(id, !on); });
@@ -351,7 +338,6 @@ public class ChecklistScreen extends Ui {
 
     // ---------- «Постройки»
 
-    private List<Model.Item> itemsOf(Model.Build b) { return s.items.stream().filter(i -> i.buildId.equals(b.id)).toList(); }
 
     private String summary(Model.Build b, List<Model.Item> its) {
         long kinds = its.stream().map(i -> i.resource.trim().toLowerCase(Locale.ROOT)).distinct().count(), total = its.stream().mapToLong(i -> i.needed).sum(), st = Math.round(total / 64.0);
@@ -362,9 +348,10 @@ public class ChecklistScreen extends Ui {
     }
 
     private int builds(int x, int y, int cw) {
+        if (canCreate()) y = newBuild(x, y, cw) + 8;
         if (s.builds.isEmpty()) return card(x, y, cw, line, y1 -> {
             big("Построек пока нет", x + 10, y1, 1.4f, ink, false);
-            return wrap("Их добавит админ или владелец вашей колонии.", x + 10, y1 + 16, cw - 20, mut);
+            return wrap(canCreate() ? "Создайте первую постройку выше." : "Их добавит админ или владелец вашей колонии.", x + 10, y1 + 16, cw - 20, mut);
         });
         for (Model.Build b : s.builds.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList()) {
             int top = y;
@@ -397,12 +384,14 @@ public class ChecklistScreen extends Ui {
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
-            return its.isEmpty() ? wrap("Ресурсы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
+            yy = its.isEmpty() ? wrap(manages(b) ? "Добавьте нужные ресурсы ниже." : "Ресурсы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
+            return manages(b) ? manage(b, its, x + 10, yy + 8, cw - 20) : yy;
         });
     }
 
     private int members(Model.Build b, int x, int y, int cw) {
         List<Model.Player> ps = b.members.stream().map(playerById::get).filter(p -> p != null).toList();
+        if (manages(b)) return editMembers(b, ps, x, y, cw);
         if (ps.isEmpty()) return y - 6;
         text("Участники:", x, y + 2, mut);
         int cx = x + width("Участники:") + 5, left = cx;
@@ -430,6 +419,11 @@ public class ChecklistScreen extends Ui {
             goal(b, list.get(k), x + k % cols * (gw + 6), y, gw, gh, mark);
         }
         y += gh + 5;
+        if (b.craft != null && b.craft.stale && manages(b)) {
+            text("Рецепты изменились.", x, y + 4, mid);
+            button("Пересчитать", x + width("Рецепты изменились.") + 6, y, Look.PLAIN, !working, () -> run("POST", "/api/builds/" + b.id + "/recalc", null, z -> "Сырьё пересчитано", null));
+            y += BTN_H + 4;
+        }
         if (b.craft != null && b.craft.steps != null && !b.craft.steps.isEmpty()) {
             y = fold("steps:" + b.id, "Весь крафт по шагам", x, y, cw);
             if (toggled.getOrDefault("steps:" + b.id, false)) for (int k = b.craft.steps.size() - 1, n = 1; k >= 0; k--, n++) {
@@ -447,7 +441,9 @@ public class ChecklistScreen extends Ui {
         boolean done = made >= q.qty;
         box(x, y, gw, gh, row, done ? ok : GOLD);
         icon(q.name, x + 5, y + 5, 24);
-        textFit(q.name, x + 34, y + 6, gw - 38, ink);
+        int xw = manages(b) ? confirmWidth("goal:" + q.id, "×", "Убрать?") + 3 : 0;
+        textFit(q.name, x + 34, y + 6, gw - 38 - xw, ink);
+        if (xw > 0) confirm("goal:" + q.id, "×", "Убрать?", x + gw - xw, y + 3, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/goals/" + q.id, null, r -> null, null));
         String n = made + " / " + q.qty + " шт.";
         text(n, x + 34, y + 17, done ? ok : mid);
         bar(x + 5, y + 32, gw - 10, 5, q.qty == 0 ? 0 : (double) made / q.qty);
@@ -514,7 +510,7 @@ public class ChecklistScreen extends Ui {
         boolean open = isOpen(b, q);
         rect(x, y, cw, 21, open || over(x, y, cw, 21) ? soft : row);
         rect(x, y + 20, cw, 1, soft);
-        hit(x, y, cw, 21, () -> { click(); toggled.put(b.id + "|" + q.key, !open); });
+        hit(x, y, cw, 21, "row:" + q.name, () -> { click(); toggled.put(b.id + "|" + q.key, !open); });
         text(open ? "▼" : "▶", x + 3, y + 7, mut);
         icon(q.name, x + 13, y + 2, 16);
         Status st = q.status();
@@ -584,19 +580,22 @@ public class ChecklistScreen extends Ui {
         String have = i.got() + "/" + i.needed;
         text(have, right - width(have), y + 7, mut);
         right -= width(have) + 8;
-        if (who.isEmpty()) textFit("свободная часть", nx, y + 7, right - nx, mut);
+        boolean assign = manages(b);
+        if (assign) {
+            if (over(nx - 2, y, right - nx, 20)) rect(nx - 2, y + 1, right - nx, 18, soft);
+            tip(nx - 2, y, right - nx, 20, "Сменить, кто добывает");
+            hit(nx - 2, y, right - nx, 20, "assign", () -> { click(); pickAssignee(b, "Кто добывает: " + i.resource, id -> run("PATCH", "/api/items/" + i.id, Map.of("assignee", id), r -> null, null)); });
+        }
+        if (who.isEmpty()) textFit("свободная часть" + (assign ? " ▾" : ""), nx, y + 7, right - nx, mut);
         else {
             String n = playerById.get(who).name;
             face(n, nx, y + 5, 11);
-            textFit(n + (me ? " (вы)" : ""), nx + 15, y + 7, right - nx - 15, ink);
+            textFit(n + (me ? " (вы)" : "") + (assign ? " ▾" : ""), nx + 15, y + 7, right - nx - 15, ink);
         }
         return y + 21;
     }
 
-    private boolean canTake(Model.Build b) {
-        Model.Colony c = colony(b.colonyId);
-        return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(s.me.id);
-    }
+    private boolean canTake(Model.Build b) { return eligible(b, s.me.id); }
 
     // ---------- scrolling and keys
 
@@ -605,7 +604,7 @@ public class ChecklistScreen extends Ui {
         double bh = Math.max(16, view * view / (double) contentH);
         scroll = (mouseY - y0 - headH - bh / 2) / (view - bh) * (contentH - view);
     }
-    @Override public boolean mouseScrolled(double x, double y, double delta) { scroll -= delta * 24; return true; }
+    @Override public boolean mouseScrolled(double x, double y, double delta) { if (!super.mouseScrolled(x, y, delta)) scroll -= delta * 24; return true; }
     private boolean dragging;
     @Override public boolean mouseClicked(double x, double y, int button) {
         dragging = button == 0 && x >= x0 + w - 8 && x < x0 + w && y > y0 + headH;

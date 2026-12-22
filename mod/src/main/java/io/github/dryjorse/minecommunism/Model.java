@@ -11,6 +11,9 @@ public final class Model {
         public long v;
         /** only in the answer to a colony report: linked, waiting, ignored */
         public String status;
+        /** only in the answer to an action */
+        public String undo, created;
+        public int assigned, freed;
         public Me me;
         public boolean invite;
         public List<Build> builds;
@@ -27,7 +30,7 @@ public final class Model {
 
     public static class Me { public String id, name; public boolean admin; }
 
-    public static class Player { public String id, name; public boolean admin; }
+    public static class Player { public String id, name, mc; public boolean admin, device; }
 
     public static class Amount { public String name; public int qty; }
 
@@ -52,12 +55,12 @@ public final class Model {
     public static class Item {
         public String id, buildId, resource, assignee;
         public int needed, gathered;
-        public boolean done;
+        public boolean done, craft;
         public double created;
 
         Item with(int gathered, boolean done) {
             Item i = new Item();
-            i.id = id; i.buildId = buildId; i.resource = resource; i.assignee = assignee; i.needed = needed; i.created = created;
+            i.id = id; i.buildId = buildId; i.resource = resource; i.assignee = assignee; i.needed = needed; i.created = created; i.craft = craft;
             i.gathered = gathered; i.done = done;
             return i;
         }
