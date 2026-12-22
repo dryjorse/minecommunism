@@ -583,8 +583,8 @@ public class ChecklistScreen extends ManageScreen {
         boolean assign = manages(b);
         if (assign) {
             if (over(nx - 2, y, right - nx, 20)) rect(nx - 2, y + 1, right - nx, 18, soft);
-            tip(nx - 2, y, right - nx, 20, "Сменить, кто добывает");
-            hit(nx - 2, y, right - nx, 20, "assign", () -> { click(); pickAssignee(b, "Кто добывает: " + i.resource, id -> run("PATCH", "/api/items/" + i.id, Map.of("assignee", id), r -> null, null)); });
+            tip(nx - 2, y, right - nx, 20, "Сменить, кто добывает, или удалить долю");
+            hit(nx - 2, y, right - nx, 20, "assign", () -> { click(); pickAssignee(b, "Кто добывает: " + i.resource, id -> run("PATCH", "/api/items/" + i.id, Map.of("assignee", id), r -> null, null), deleteShare(i)); });
         }
         if (who.isEmpty()) textFit("свободная часть" + (assign ? " ▾" : ""), nx, y + 7, right - nx, mut);
         else {

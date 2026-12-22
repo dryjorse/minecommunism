@@ -173,12 +173,19 @@ abstract class ManageScreen extends Ui {
         return f.y + BTN_H;
     }
 
-    void pickAssignee(Model.Build b, String title, Consumer<String> chosen) {
+    void pickAssignee(Model.Build b, String title, Consumer<String> chosen, Option... more) {
         List<Option> o = new ArrayList<>();
         o.add(new Option("— никто —", false, () -> chosen.accept("")));
         for (Model.Player p : s.players) if (b.members.contains(p.id)) o.add(new Option(p.name, true, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && eligible(b, p.id)) o.add(new Option(p.name + " (станет участником)", false, () -> chosen.accept(p.id)));
+        o.addAll(List.of(more));
         pick(title, o);
+    }
+
+    Option deleteShare(Model.Item i) {
+        return new Option("Удалить эту долю…", false, () -> pick("Удалить: " + i.resource + ", " + i.needed + " шт.?", List.of(
+                new Option("Да, удалить", true, () -> run("DELETE", "/api/items/" + i.id, null, r -> i.resource + ": доля удалена", null)),
+                new Option("Отмена", false, () -> {}))));
     }
 
     private boolean stacks = true;
