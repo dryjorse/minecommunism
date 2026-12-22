@@ -53,6 +53,8 @@ export interface Item {
   assignee: string;
   gathered: number;
   done: boolean;
+  /** raw resource for the build's goals; the server keeps its amount in line with them */
+  craft?: boolean;
   created: number;
 }
 

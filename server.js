@@ -163,7 +163,7 @@ const err = (res, code, msg) => send(res, code, { error: msg });
 function readJson(req) {
   return new Promise((ok, no) => {
     let n = 0; const chunks = [];
-    req.on('data', c => { n += c.length; if (n > 32768) { no(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', c => { n += c.length; if (n > 65536) { no(new Error('too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { ok(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { no(new Error('bad json')); } });
     req.on('error', no);
   });
@@ -226,30 +226,91 @@ const MAX_NEED = 1e7;
 function goalsError(goals) {
   return breakdown(D.recipes, goals).roots.some(r => r.qty > MAX_NEED) ? 'Слишком большое количество' : null;
 }
-/** Bring raw shares in line with the goals. Grows as a free share; shrinks free and untouched ones first, never below what is gathered. */
+const plainShares = (bl, k) => D.items.filter(i => i.buildId === bl.id && !i.craft && resKey(i.resource) === k);
+const sumNeeded = its => its.reduce((a, i) => a + i.needed, 0);
+/** Make shares `its` of one thing add up to `total`. Grows as a free share; shrinks free and untouched ones first, never below what is gathered. */
+function fitShares(bl, its, name, total, craft) {
+  let diff = total - sumNeeded(its);
+  if (diff > 0) {
+    const free = its.find(i => !i.assignee && !i.done);
+    if (free) free.needed += diff;
+    else D.items.push({ id: id(), buildId: bl.id, resource: canonRes(name), needed: diff, assignee: '', gathered: 0, done: false, craft, created: Date.now() });
+    return;
+  }
+  const rank = i => (i.gathered ? 2 : 0) + (i.assignee ? 1 : 0);
+  for (const i of its.filter(i => !i.done).sort((a, b) => rank(a) - rank(b) || b.created - a.created)) {
+    if (diff >= 0) break;
+    const cut = Math.min(-diff, Math.max(0, i.needed - i.gathered));
+    i.needed -= cut; diff += cut;
+  }
+  const empty = new Set(its.filter(i => i.needed <= 0));
+  if (empty.size) D.items = D.items.filter(i => !empty.has(i));
+}
+/** Bring raw shares in line with the goals. */
 function syncCraft(bl) {
   const { roots } = breakdown(D.recipes, bl.goals);
   const want = new Map(roots.map(r => [resKey(r.name), r]));
   const mine = D.items.filter(i => i.buildId === bl.id && i.craft);
-  for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))])) {
-    const its = mine.filter(i => resKey(i.resource) === k);
-    let diff = (want.get(k)?.qty || 0) - its.reduce((a, i) => a + i.needed, 0);
-    if (diff > 0) {
-      const free = its.find(i => !i.assignee && !i.done);
-      if (free) free.needed += diff;
-      else D.items.push({ id: id(), buildId: bl.id, resource: canonRes(want.get(k).name), needed: diff, assignee: '', gathered: 0, done: false, craft: true, created: Date.now() });
-      continue;
-    }
-    const rank = i => (i.gathered ? 2 : 0) + (i.assignee ? 1 : 0);
-    for (const i of its.filter(i => !i.done).sort((a, b) => rank(a) - rank(b) || b.created - a.created)) {
-      if (diff >= 0) break;
-      const cut = Math.min(-diff, Math.max(0, i.needed - i.gathered));
-      i.needed -= cut; diff += cut;
-    }
-  }
-  D.items = D.items.filter(i => !(i.buildId === bl.id && i.craft && i.needed <= 0));
+  for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))]))
+    fitShares(bl, mine.filter(i => resKey(i.resource) === k), want.get(k)?.name, want.get(k)?.qty || 0, true);
   bl.craftRoots = rootsSig(roots);
   dropUndo(bl.id);
+}
+
+// ---------- a whole list at once: [{ name, qty }] pasted from a neural network's answer
+const MAX_LIST = 200;
+const hasRecipe = k => D.recipes.some(r => resKey(r.name) === k);
+/** Checks the list; returns { error } or { list } with repeated names summed. */
+function readList(items) {
+  if (!Array.isArray(items) || !items.length) return { error: 'Список пуст' };
+  if (items.length > MAX_LIST) return { error: `В списке больше ${MAX_LIST} строк, разделите его` };
+  const list = new Map();
+  for (const x of items) {
+    const name = str(x?.name, 1, 60), qty = int(x?.qty, MAX_NEED);
+    if (!name) return { error: 'У каждой строки нужно название до 60 символов' };
+    if (!qty) return { error: `«${name}»: количество должно быть от 1` };
+    const k = resKey(name), same = list.get(k);
+    if (same) same.qty += qty; else list.set(k, { name, qty });
+  }
+  return { list };
+}
+/** Things with a recipe become goals, the rest plain shares. Changes nothing when it returns an error. */
+function applyList(bl, list, mode) {
+  const goals = bl.goals.map(g => ({ ...g })), plain = [];
+  for (const [k, x] of list) {
+    const g = goals.find(y => resKey(y.name) === k), own = sumNeeded(plainShares(bl, k));
+    if (mode === 'replace') {
+      if (own > x.qty) plain.push([k, x.name, x.qty]);
+      const rest = Math.max(0, x.qty - own);
+      if (g) g.qty = rest;
+      else if (rest && hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: rest });
+      else if (rest) plain.push([k, x.name, x.qty]);
+    } else if (g) g.qty += x.qty;
+    else if (hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: x.qty });
+    else plain.push([k, x.name, own + x.qty]);
+  }
+  const next = goals.filter(g => g.qty > 0);
+  if (plain.some(p => p[2] > MAX_NEED) || next.some(g => g.qty > MAX_NEED)) return 'Слишком большое количество';
+  const e = goalsError(next); if (e) return e;
+  for (const [k, name, total] of plain) fitShares(bl, plainShares(bl, k), name, total, false);
+  bl.goals = next;
+  syncCraft(bl);
+  return null;
+}
+/** Turn what is still missing of a plain resource into a goal, so it breaks down by its recipe. Gathered and handed-in parts stay. */
+function expandResource(bl, k) {
+  const its = plainShares(bl, k).filter(i => !i.done), missing = its.reduce((a, i) => a + Math.max(0, i.needed - i.gathered), 0);
+  const goals = bl.goals.map(g => ({ ...g }));
+  if (missing) {
+    const g = goals.find(y => resKey(y.name) === k);
+    if (g) g.qty += missing; else goals.push({ id: id(), name: canonRes(its[0].resource), qty: missing });
+  }
+  const e = goalsError(goals); if (e) return e;
+  for (const i of its) i.needed = Math.min(i.needed, i.gathered);
+  D.items = D.items.filter(i => !(its.includes(i) && i.needed <= 0));
+  bl.goals = goals;
+  syncCraft(bl);
+  return null;
 }
 /** Checks a recipe from the request; returns { error } or { name, out, from }. */
 function readRecipe(b, self) {
@@ -401,7 +462,7 @@ const undos = new Map();
 function dropUndo(bid) { for (const [k, u] of undos) if (u.bid === bid) undos.delete(k); }
 function snapshot(bl) {
   const token = crypto.randomBytes(8).toString('hex');
-  undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
+  undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], goals: structuredClone(bl.goals), craftRoots: bl.craftRoots, items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
   for (const [k, u] of undos) if (Date.now() - u.t > UNDO_MS) undos.delete(k);
   return token;
 }
@@ -413,7 +474,8 @@ function restore(bl, token) {
   // shares that still exist keep what players marked in the meantime
   const back = u.items.map(i => { const c = now.get(i.id); return c ? { ...i, gathered: c.gathered, done: c.done } : i; });
   D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
-  bl.members = u.members;
+  bl.members = u.members; bl.goals = u.goals; bl.craftRoots = u.craftRoots;
+  if (u.recipe) D.recipes = D.recipes.filter(r => r.id !== u.recipe);
   return null;
 }
 
@@ -504,7 +566,9 @@ async function api(req, res, url) {
     if (!u.admin && !c) return err(res, 403, 'Постройки создаёт админ или владелец колонии');
     const name = str(b.name, 1, 80); if (!name) return err(res, 400, 'Название: до 80 символов');
     const desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
+    const l = b.items === undefined ? null : readList(b.items); if (l?.error) return err(res, 400, l.error);
     const nb = { id: id(), name, desc, created: Date.now(), colonyId: c ? c.id : '', members: c ? [...c.members] : players(), goals: [], craftRoots: '[]' };
+    const e = l && applyList(nb, l.list, 'add'); if (e) return err(res, 400, e);
     D.builds.push(nb); save(); return ok({ created: nb.id });
   }
   if (p[0] === 'builds' && p[1]) {
@@ -550,6 +614,30 @@ async function api(req, res, url) {
         const e = goalsError(goals); if (e) return err(res, 400, e);
       }
       if (goals) { bl.goals = goals; syncCraft(bl); save(); return ok(); }
+    }
+    if (m === 'POST' && p[2] === 'import') {
+      const l = readList(b.items); if (l.error) return err(res, 400, l.error);
+      const token = snapshot(bl), snap = undos.get(token);
+      const e = applyList(bl, l.list, b.mode === 'replace' ? 'replace' : 'add');
+      if (e) { undos.delete(token); return err(res, 400, e); }
+      undos.set(token, snap); // syncCraft dropped it
+      save(); return ok({ undo: token });
+    }
+    if (m === 'POST' && p[2] === 'expand') {
+      const k = resKey(b.resource), its = D.items.filter(i => i.buildId === bl.id && resKey(i.resource) === k);
+      if (!its.length) return err(res, 404, 'Ресурс не найден');
+      let r = null;
+      if (b.from) {
+        if (!u.admin) return err(res, 403, 'Рецепты задаёт только админ');
+        r = readRecipe({ name: its[0].resource, out: b.out, from: b.from }); if (r.error) return err(res, 400, r.error);
+        r = { id: id(), ...r };
+      } else if (!hasRecipe(k)) return err(res, 400, 'У этой вещи нет рецепта');
+      const token = snapshot(bl), snap = undos.get(token);
+      if (r) { D.recipes.push(r); snap.recipe = r.id; }
+      const e = expandResource(bl, k);
+      if (e) { undos.delete(token); if (r) D.recipes = D.recipes.filter(x => x !== r); return err(res, 400, e); }
+      undos.set(token, snap);
+      save(); return ok({ undo: token });
     }
     if (m === 'POST' && p[2] === 'recalc') {
       const e = goalsError(bl.goals); if (e) return err(res, 400, e);

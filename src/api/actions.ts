@@ -3,7 +3,7 @@ import { tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
 import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
-import type { ActionResult, AppState, Build, Item, Colony, Recipe } from './types';
+import type { ActionResult, Amount, AppState, Build, Item, Colony, Recipe } from './types';
 
 const enc = encodeURIComponent;
 const post = (url: string, body?: unknown) => () => request<ActionResult>('POST', url, body);
@@ -79,11 +79,19 @@ export const removeMember = (buildId: string, playerId: string) =>
 export const carveItem = (id: string, amount: number, assignee: string) =>
   runAction(post(`/api/items/${enc(id)}/carve`, { amount, assignee }));
 
+/** Paste a whole list. 'replace' sets the amount of the things listed, others stay as they are. */
+export const importList = (buildId: string, items: Amount[], mode: 'add' | 'replace') => runAction(post(`/api/builds/${enc(buildId)}/import`, { items, mode }));
+export const addBuildFromList = (name: string, desc: string, colonyId: string, items: Amount[]) =>
+  runAction(post('/api/builds', { name, desc, colonyId, items }));
+
 // ---------- crafting: the server does the maths, so nothing is guessed on screen first
 export const addGoal = (buildId: string, name: string, qty: number) => runAction(post(`/api/builds/${enc(buildId)}/goals`, { name, qty }));
 export const editGoal = (buildId: string, goalId: string, qty: number) => runAction(patch(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`, { qty }));
 export const deleteGoal = (buildId: string, goalId: string) => runAction(del(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`));
 export const recalcBuild = (buildId: string) => runAction(post(`/api/builds/${enc(buildId)}/recalc`));
+/** Break a resource of this build down by its recipe; with `recipe` (admin) that recipe is saved first. */
+export const expandResource = (buildId: string, resource: string, recipe?: Omit<Recipe, 'id' | 'name'>) =>
+  runAction(post(`/api/builds/${enc(buildId)}/expand`, { resource, ...recipe }));
 export const saveRecipe = (r: Omit<Recipe, 'id'>, id?: string) => runAction(id ? patch(`/api/recipes/${enc(id)}`, r) : post('/api/recipes', r));
 export const deleteRecipe = (id: string) => runAction(del(`/api/recipes/${enc(id)}`), s => ({ ...s, recipes: s.recipes.filter(r => r.id !== id) }));
 

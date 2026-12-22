@@ -1,4 +1,5 @@
 import RAW from '../../shared/resources.json';
+import type { Recipe } from '../api/types';
 
 /** [name, colour, weight]: weight = how hard it is to get, used for fair auto-distribution. */
 type Preset = [string, string, number];
@@ -6,7 +7,14 @@ const LIST = RAW as unknown as Preset[];
 
 const lc = (s: string) => s.trim().toLowerCase();
 
-export const RESOURCE_NAMES = LIST.map(r => r[0]);
+const RESOURCE_NAMES = LIST.map(r => r[0]);
+
+/** How names are compared, same as on the server. */
+export const nameKey = (s: string) => lc(s).replace(/ё/g, 'е');
+
+/** Every name the site knows: raw resources, crafted things and their ingredients. */
+export const knownNames = (recipes: Recipe[]) =>
+  [...new Set([...RESOURCE_NAMES, ...recipes.flatMap(r => [r.name, ...r.from.map(f => f.name)])])].sort((a, b) => a.localeCompare(b, 'ru'));
 
 /** Exact match, or the longest preset the name starts with ("Земля (временные блоки)" → "Земля"). */
 export function preset(name: string): Preset | undefined {

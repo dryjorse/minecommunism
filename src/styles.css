@@ -339,3 +339,33 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .recipe-line { display: flex; align-items: center; gap: 8px; }
 .recipe-line input:first-child { flex: 1; min-width: 0; }
 .recipe-line input[type=number] { width: 76px; flex: none; }
+
+/* ---------- list pasted from a neural network */
+.card > form > .row { margin-top: 12px; }
+.import { margin-top: 14px; padding: 12px; border: 2px dashed var(--soft); }
+.import h3 { margin: 0 0 8px; }
+.import ol { margin: 0 0 12px; padding-left: 20px; }
+.import li + li { margin-top: 12px; }
+.import textarea { display: block; width: 100%; margin-top: 8px; padding: 8px; font: 14px/1.4 ui-monospace, Consolas, monospace; color: var(--ink); background: var(--field); border: 2px solid var(--line); resize: vertical; }
+.import-copy { margin: 8px 0; }
+.import summary { cursor: pointer; }
+.import-err { margin: 8px 0; color: var(--mid); }
+.import-mode { display: block; margin: 8px 0; }
+.import-rows { list-style: none; margin: 0; padding: 0; }
+.import-rows li, .import-rows li + li { display: grid; grid-template-columns: auto minmax(0, 1fr) 92px auto; align-items: center; gap: 4px 8px; margin: 0; padding: 6px; border-top: 1px solid var(--soft); }
+.import-rows li input { width: 100%; min-width: 0; }
+.import-rows li .muted { grid-column: 2 / -1; }
+.import-rows li .muted:empty { display: none; }
+.import-rows li.unsure { box-shadow: inset 4px 0 0 var(--gold); background: light-dark(#fff6d6, #2c2816); }
+.rt-craft { padding: 8px 10px 10px 34px; border-top: 1px solid var(--soft); }
+.rt-craft p { margin: 6px 0 0; }
+@media (max-width: 600px) {
+  /* the whole name must be readable, so the amount goes under it */
+  .import-rows li, .import-rows li + li { grid-template-columns: auto 92px minmax(0, 1fr) auto; }
+  .import-rows li input:not([type=number]) { grid-column: 2 / 4; }
+  .import-rows li .ic { grid-area: 1 / 4; }
+  .import-rows li input[type=number] { grid-area: 2 / 2; }
+  .import-rows li .muted { grid-area: 2 / 3 / auto / -1; }
+  .import ol { padding-left: 18px; }
+  .rt-craft { padding-left: 10px; }
+}

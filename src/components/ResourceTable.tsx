@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type MouseEvent } from 'react';
-import { carveItem, deleteItem, editItem, perform, setDone, splitItem, takeItem } from '../api/actions';
+import { carveItem, deleteItem, editItem, expandResource, perform, setDone, splitItem, takeItem, withUndo } from '../api/actions';
 import type { Item } from '../api/types';
 import { useData, type Data } from '../api/useData';
 import { byCreated, clampInt, gotOf, isTemp, plural, stacks, statusOf, type Tone } from '../lib/game';
-import { playerColor } from '../lib/resources';
+import { nameKey, playerColor } from '../lib/resources';
 import { PlayerOptions } from './Members';
+import { RecipeForm } from './RecipeForm';
 import { GatheredStepper } from './Stepper';
 import { Avatar, BlockIcon, ConfirmButton, InlineEdit } from './ui';
 
@@ -178,6 +179,29 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
   );
 }
 
+/** Under an opened resource: say what it is crafted from (admin), or break it down when the recipe is already known. */
+function CraftRow({ g, d }: { g: Group; d: Data }) {
+  const [open, setOpen] = useState(false);
+  const { buildId } = g.items[0];
+  const known = d.recipes.some(r => nameKey(r.name) === nameKey(g.name));
+  if (known ? !g.items.some(i => !i.craft && !i.done && i.needed > i.gathered) : !d.isAdmin) return null;
+  const expand = (recipe?: { out: number; from: { name: string; qty: number }[] }) =>
+    withUndo(buildId, expandResource(buildId, g.name, recipe), () => `«${g.name}» разложено до сырья`);
+  if (open && !known) {
+    return (
+      <div className="rt-craft">
+        <RecipeForm fixedName={g.name} onSave={({ out, from }) => expand({ out, from })} onClose={() => setOpen(false)} />
+        <p className="muted small">Рецепт сохранится на вкладке «Крафты» для всех построек.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="rt-craft">
+      <button type="button" className="btn ghost sm" onClick={() => (known ? void expand() : setOpen(true))}>{known ? 'Разложить по рецепту' : '+ ингредиенты'}</button>
+    </div>
+  );
+}
+
 function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean; onToggle: () => void }) {
   const manage = d.canManage(g.items[0].buildId);
   const admin = manage && g.items.every(i => !isTemp(i.id));
@@ -203,6 +227,7 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
         {manage && <div className="c-tools" />}
       </div>
       {open && g.items.map(i => <ShareRow key={i.id} item={i} d={d} />)}
+      {open && admin && !g.done && <CraftRow g={g} d={d} />}
     </>
   );
 }

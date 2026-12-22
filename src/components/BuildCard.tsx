@@ -1,11 +1,12 @@
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { addGoal, addItem, deleteBuild, distribute, editBuild, perform, withUndo } from '../api/actions';
+import { addGoal, addItem, deleteBuild, distribute, editBuild, importList, perform, withUndo } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
 import { clampInt, isTemp, pct, progressOf } from '../lib/game';
-import { RESOURCE_NAMES } from '../lib/resources';
+import { knownNames, nameKey } from '../lib/resources';
 import { BuildGoals } from './BuildGoals';
+import { ImportList } from './ImportList';
 import { ResourceTable, resourceSummary } from './ResourceTable';
 import { Members, PlayerOptions } from './Members';
 import { ConfirmButton, InlineEdit, ProgressBar } from './ui';
@@ -17,9 +18,8 @@ function AddResourceForm({ buildId }: { buildId: string }) {
   const [qty, setQty] = useState('1');
   const [unit, setUnit] = useState('64');
   const [assignee, setAssignee] = useState('');
-  const norm = (s: string) => s.trim().toLowerCase().replace(/ё/g, 'е');
-  const recipe = d?.recipes.find(r => norm(r.name) === norm(resource));
-  const names = [...new Set([...RESOURCE_NAMES, ...(d?.recipes ?? []).flatMap(r => [r.name, ...r.from.map(f => f.name)])])].sort();
+  const recipe = d?.recipes.find(r => nameKey(r.name) === nameKey(resource));
+  const names = knownNames(d?.recipes ?? []);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const needed = clampInt(qty) * Number(unit);
@@ -51,6 +51,7 @@ function AddResourceForm({ buildId }: { buildId: string }) {
 export function BuildCard({ build, linked = true }: { build: Build; linked?: boolean }) {
   const { data } = useData();
   const [assigning, setAssigning] = useState(false);
+  const [importing, setImporting] = useState(false);
   if (!data) return null;
   const temp = isTemp(build.id);
   const admin = data.canManage(build.id) && !temp;
@@ -65,6 +66,12 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
     );
     setAssigning(false);
   };
+
+  // how much of each thing the build already asks for; raw resources of crafted things are not counted
+  const have = new Map<string, number>();
+  if (importing) for (const x of [...build.goals, ...items.filter(i => !i.craft).map(i => ({ name: i.resource, qty: i.needed }))]) {
+    have.set(nameKey(x.name), (have.get(nameKey(x.name)) ?? 0) + x.qty);
+  }
 
   const title = <h2>{build.name}</h2>;
   return (
@@ -110,7 +117,16 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
       {admin && (
         <>
           <AddResourceForm buildId={build.id} />
+          {importing && (
+            <ImportList
+              have={have}
+              submitLabel="Внести всё"
+              onSubmit={(list, mode) => withUndo(build.id, importList(build.id, list, mode), () => `Внесено строк: ${list.length}`)}
+              onClose={() => setImporting(false)}
+            />
+          )}
           <div className="bact">
+            {!importing && <button type="button" className="btn" onClick={() => setImporting(true)}>Вставить список</button>}
             <button type="button" className="btn" disabled={assigning || !free} title="Раздать участникам только свободные доли" onClick={() => void run('free')}>
               {assigning ? 'Распределяю…' : 'Раздать свободное'}
             </button>
