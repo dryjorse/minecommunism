@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type MouseEvent } from 'react';
-import { carveItem, deleteItem, editItem, expandResource, perform, setDone, splitItem, takeItem, withUndo } from '../api/actions';
+import { assignItem, carveItem, expandResource, perform, setDone, splitItem, takeItem, withUndo } from '../api/actions';
 import type { Item } from '../api/types';
 import { useData, type Data } from '../api/useData';
 import { byCreated, clampInt, gotOf, isTemp, plural, stacks, statusOf, type Tone } from '../lib/game';
@@ -8,7 +8,7 @@ import { PlayerOptions } from './Members';
 import { RecipeForm } from './RecipeForm';
 import { GatheredStepper } from './Stepper';
 import { ItemIcon } from './ItemIcon';
-import { Avatar, ConfirmButton, InlineEdit } from './ui';
+import { Avatar } from './ui';
 
 /** All shares (items) of one resource type inside a build: «Булыжник» split between three players is one group. */
 interface Group {
@@ -128,7 +128,7 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
     <div className={`rt-row share${mine ? ' me' : ''}${item.done ? ' done' : ''}${temp ? ' temp' : ''}`}>
       <div className="c-name">
         {admin ? (
-          <select className="assign" aria-label={`Кто добывает: ${item.resource}`} value={owner?.id ?? ''} onChange={e => void perform(editItem(item.id, { assignee: e.target.value }))}>
+          <select className="assign" aria-label={`Кто добывает: ${item.resource}`} value={owner?.id ?? ''} onChange={e => void perform(assignItem(item.id, e.target.value))}>
             <option value="">— свободно —</option>
             <PlayerOptions buildId={item.buildId} />
           </select>
@@ -139,7 +139,7 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
         )}
       </div>
       <div className="c-need">
-        <InlineEdit label="сколько нужно, шт." type="number" value={String(item.needed)} canEdit={admin} onSave={v => void perform(editItem(item.id, { needed: clampInt(v) }))} display={<span>{stacks(item.needed)}</span>} />
+        {stacks(item.needed)}
       </div>
       <div className="c-prog">
         {canProg && !item.done ? <GatheredStepper item={item} /> : <ShareBar items={[item]} d={d} />}
@@ -169,7 +169,6 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
                 onClick={async () => { setBusy(true); await perform(splitItem(item.id), `«${item.resource}» разделено`); setBusy(false); }}
               >÷</button>
               <button type="button" className={carving ? 'ic sm on' : 'ic sm'} title="Отделить часть доли другому игроку" aria-label="Отделить часть" aria-expanded={carving} disabled={item.done || item.needed < 2} onClick={() => setCarving(v => !v)}>✂</button>
-              <ConfirmButton className="ic sm" title="Удалить долю" confirmText="Удалить?" onConfirm={() => void perform(deleteItem(item.id))}>✕</ConfirmButton>
             </>
           )}
         </div>
@@ -180,15 +179,14 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
   );
 }
 
-/** Under an opened resource: say what it is crafted from (admin), or break it down when the recipe is already known. */
+/** Under an opened resource: say what it is crafted from (admin). A recipe that is already known is applied by «Пересчитать». */
 function CraftRow({ g, d }: { g: Group; d: Data }) {
   const [open, setOpen] = useState(false);
   const { buildId } = g.items[0];
-  const known = d.recipes.some(r => nameKey(r.name) === nameKey(g.name));
-  if (known ? !g.items.some(i => !i.craft && !i.done && i.needed > i.gathered) : !d.isAdmin) return null;
-  const expand = (recipe?: { out: number; from: { name: string; qty: number }[] }) =>
+  if (!d.isAdmin || d.recipes.some(r => nameKey(r.name) === nameKey(g.name))) return null;
+  const expand = (recipe: { out: number; from: { name: string; qty: number }[] }) =>
     withUndo(buildId, expandResource(buildId, g.name, recipe), () => `«${g.name}» разложено до сырья`);
-  if (open && !known) {
+  if (open) {
     return (
       <div className="rt-craft">
         <RecipeForm fixedName={g.name} onSave={({ out, from }) => expand({ out, from })} onClose={() => setOpen(false)} />
@@ -198,7 +196,7 @@ function CraftRow({ g, d }: { g: Group; d: Data }) {
   }
   return (
     <div className="rt-craft">
-      <button type="button" className="btn ghost sm" onClick={() => (known ? void expand() : setOpen(true))}>{known ? 'Разложить по рецепту' : '+ ингредиенты'}</button>
+      <button type="button" className="btn ghost sm" onClick={() => setOpen(true)}>+ ингредиенты</button>
     </div>
   );
 }
@@ -206,7 +204,6 @@ function CraftRow({ g, d }: { g: Group; d: Data }) {
 function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean; onToggle: () => void }) {
   const manage = d.canManage(g.items[0].buildId);
   const admin = manage && g.items.every(i => !isTemp(i.id));
-  const rename = (v: string) => void perform(Promise.all(g.items.map(i => editItem(i.id, { resource: v }))));
   // a click anywhere on the row toggles it, except on its own controls
   const rowClick = (e: MouseEvent) => {
     if (!(e.target as HTMLElement).closest('button, input, select, a, label, dialog')) onToggle();
@@ -217,7 +214,7 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
         <div className="c-name">
           <button type="button" className="caret" aria-expanded={open} aria-label={open ? `Свернуть: ${g.name}` : `Доли: ${g.name}`} onClick={onToggle}>▸</button>
           <ItemIcon name={g.name} size="sm" />
-          <InlineEdit className="g-name" label="название ресурса" value={g.name} canEdit={admin} maxLength={60} onSave={rename} display={<b className="g-name" title={g.name}>{g.name}</b>} />
+          <b className="g-name" title={g.name}>{g.name}</b>
           {g.items.length > 1 && <span className="parts" title="На сколько долей разделено">×{g.items.length}</span>}
         </div>
         <div className="c-need">{stacks(g.need)}</div>

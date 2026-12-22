@@ -1,4 +1,3 @@
-import { canonical } from '../lib/resources';
 import { mergeShares, spread, tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
@@ -85,8 +84,8 @@ export const addBuildFromList = (name: string, desc: string, colonyId: string, i
   runAction(post('/api/builds', { name, desc, colonyId, items }));
 
 // ---------- crafting: the server does the maths, so nothing is guessed on screen first
-export const addGoal = (buildId: string, name: string, qty: number) => runAction(post(`/api/builds/${enc(buildId)}/goals`, { name, qty }));
-export const editGoal = (buildId: string, goalId: string, qty: number) => runAction(patch(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`, { qty }));
+export const addGoal = (buildId: string, name: string, qty: number, assignee = '') => runAction(post(`/api/builds/${enc(buildId)}/goals`, { name, qty, assignee }));
+export const editGoal = (buildId: string, goalId: string, p: { qty?: number; name?: string }) => runAction(patch(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`, p));
 export const deleteGoal = (buildId: string, goalId: string) => runAction(del(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}`));
 export const recalcBuild = (buildId: string) => runAction(post(`/api/builds/${enc(buildId)}/recalc`));
 /** Break a resource of this build down by its recipe; with `recipe` (admin) that recipe is saved first. */
@@ -96,16 +95,8 @@ export const saveRecipe = (r: Omit<Recipe, 'id'>, id?: string) => runAction(id ?
 export const deleteRecipe = (id: string) => runAction(del(`/api/recipes/${enc(id)}`), s => ({ ...s, recipes: s.recipes.filter(r => r.id !== id) }));
 
 // ---------- items
-export function addItem(p: { buildId: string; resource: string; needed: number; assignee: string }) {
-  const it: Item = { id: tempId(), ...p, resource: canonical(p.resource), gathered: 0, done: false, created: Date.now() };
-  return runAction(post('/api/items', p), s => ({ ...s, items: [...s.items, it] }));
-}
-export const editItem = (id: string, p: Partial<Pick<Item, 'resource' | 'needed' | 'assignee'>>) =>
-  runAction(patch(`/api/items/${enc(id)}`, p), s =>
-    mapItem(s, id, i => ({ ...i, ...p, ...(p.resource ? { resource: canonical(p.resource) } : {}) })),
-  );
-export const deleteItem = (id: string) =>
-  runAction(del(`/api/items/${enc(id)}`), s => ({ ...s, items: s.items.filter(i => i.id !== id) }));
+export const assignItem = (id: string, assignee: string) =>
+  runAction(patch(`/api/items/${enc(id)}`, { assignee }), s => mapItem(s, id, i => ({ ...i, assignee })));
 export const splitItem = (id: string) => runAction(post(`/api/items/${enc(id)}/split`));
 export function takeItem(id: string, me: string) {
   return runAction(post(`/api/items/${enc(id)}/take`), s => {

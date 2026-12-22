@@ -254,8 +254,9 @@ const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
 function visibleTo(u) {
   const seen = D.builds.filter(bl => canSee(u, bl)), ids = new Set(seen.map(bl => bl.id));
   const builds = seen.map(({ craftRoots, ...bl }) => {
-    const craft = breakdown(D.recipes, bl.goals);
-    return { ...bl, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
+    const craft = breakdown(D.recipes, demand(bl.goals));
+    const goals = bl.goals.map(g => (hasRecipe(resKey(g.name)) ? g : { ...g, made: Math.min(g.qty, gotOf(sharesOf(bl, resKey(g.name)))) }));
+    return { ...bl, goals, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
   });
   const items = D.items.filter(i => ids.has(i.buildId));
   let icons = D.icons;
@@ -268,46 +269,88 @@ function visibleTo(u) {
   return { builds, items, icons };
 }
 
-// ---------- things to craft: bl.goals are what the build needs, shares marked `craft` are the raw resources for them
+// ---------- bl.goals are all the things the build needs; its shares (D.items) are the raw resources for them and always
+// add up to what the goals break down to. A goal without a recipe is its own raw resource: what is gathered of it counts
+// for the goal. `ready`: pieces of a goal gathered before it got a recipe, so nothing is broken down for them.
 const rootsSig = roots => JSON.stringify(roots.map(r => [resKey(r.name), r.qty]).sort());
 const MAX_NEED = 1e7;
+const hasRecipe = k => D.recipes.some(r => resKey(r.name) === k);
+const demand = goals => goals.map(g => ({ name: g.name, qty: Math.max(0, g.qty - (g.ready || 0)) })).filter(g => g.qty > 0);
 function goalsError(goals) {
-  return breakdown(D.recipes, goals).roots.some(r => r.qty > MAX_NEED) ? 'Слишком большое количество' : null;
+  return goals.some(g => g.qty > MAX_NEED) || breakdown(D.recipes, demand(goals)).roots.some(r => r.qty > MAX_NEED) ? 'Слишком большое количество' : null;
 }
-const plainShares = (bl, k) => D.items.filter(i => i.buildId === bl.id && !i.craft && resKey(i.resource) === k);
+const sharesOf = (bl, k) => D.items.filter(i => i.buildId === bl.id && resKey(i.resource) === k);
 const sumNeeded = its => its.reduce((a, i) => a + i.needed, 0);
-/** Make shares `its` of one thing add up to `total`. Grows as a free share; shrinks free and untouched ones first, never below what is gathered. */
-function fitShares(bl, its, name, total, craft) {
+const gotOf = its => its.reduce((a, i) => a + (i.done ? i.needed : Math.min(i.gathered, i.needed)), 0);
+const newShare = (bl, name, needed, assignee = '') => ({ id: id(), buildId: bl.id, resource: canonRes(name), needed, assignee, gathered: 0, done: false, craft: true, created: Date.now() });
+/** Make shares `its` of one thing add up to `total`. Grows as a free share; gathered and handed-in parts are cut last. */
+function fitShares(bl, its, name, total) {
   let diff = total - sumNeeded(its);
   if (diff > 0) {
     const free = its.find(i => !i.assignee && !i.done);
-    if (free) free.needed += diff;
-    else D.items.push({ id: id(), buildId: bl.id, resource: canonRes(name), needed: diff, assignee: '', gathered: 0, done: false, craft, created: Date.now() });
+    if (free) free.needed += diff; else D.items.push(newShare(bl, name, diff));
     return;
   }
-  const rank = i => (i.gathered ? 2 : 0) + (i.assignee ? 1 : 0);
-  for (const i of its.filter(i => !i.done).sort((a, b) => rank(a) - rank(b) || b.created - a.created)) {
-    if (diff >= 0) break;
-    const cut = Math.min(-diff, Math.max(0, i.needed - i.gathered));
-    i.needed -= cut; diff += cut;
+  const rank = i => (i.done ? 4 : 0) + (i.gathered ? 2 : 0) + (i.assignee ? 1 : 0);
+  const order = [...its].sort((a, b) => rank(a) - rank(b) || b.created - a.created);
+  for (const kept of [i => (i.done ? i.needed : i.gathered), () => 0]) {
+    for (const i of order) {
+      if (diff >= 0) break;
+      const cut = Math.min(-diff, Math.max(0, i.needed - kept(i)));
+      if (!cut) continue;
+      i.needed -= cut; diff += cut;
+      i.gathered = Math.min(i.gathered, i.needed);
+    }
   }
   const empty = new Set(its.filter(i => i.needed <= 0));
   if (empty.size) D.items = D.items.filter(i => !empty.has(i));
 }
-/** Bring raw shares in line with the goals. */
+/** Bring the shares in line with the goals. */
 function syncCraft(bl) {
-  const { roots } = breakdown(D.recipes, bl.goals);
+  for (const g of bl.goals) {
+    const k = resKey(g.name), its = hasRecipe(k) ? sharesOf(bl, k) : [];
+    if (!its.length) continue;
+    // it was raw before and has a recipe now: what is gathered counts as made
+    const got = Math.min(gotOf(its), Math.max(0, g.qty - (g.ready || 0)));
+    if (got) { g.ready = (g.ready || 0) + got; g.made = Math.min(g.qty, g.made + got); }
+    D.items = D.items.filter(i => !its.includes(i));
+  }
+  const lost = bl.goals.filter(g => (g.made || g.ready) && !hasRecipe(resKey(g.name)));
+  for (const g of lost) g.ready = 0;
+  const { roots } = breakdown(D.recipes, demand(bl.goals));
   const want = new Map(roots.map(r => [resKey(r.name), r]));
-  const mine = D.items.filter(i => i.buildId === bl.id && i.craft);
+  const mine = D.items.filter(i => i.buildId === bl.id);
   for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))]))
-    fitShares(bl, mine.filter(i => resKey(i.resource) === k), want.get(k)?.name, want.get(k)?.qty || 0, true);
+    fitShares(bl, mine.filter(i => resKey(i.resource) === k), want.get(k)?.name, want.get(k)?.qty || 0);
+  // the other way round: its recipe is gone, so what was made counts as gathered
+  for (const g of lost) {
+    for (const i of sharesOf(bl, resKey(g.name))) {
+      const add = i.done ? 0 : Math.min(g.made, Math.max(0, i.needed - i.gathered));
+      i.gathered += add; g.made -= add;
+    }
+    g.made = 0;
+  }
   bl.craftRoots = rootsSig(roots);
   dropUndo(bl.id);
+}
+/** Add `qty` of a thing; a raw one can go straight to a player. Returns an error or null. */
+function addGoal(bl, name, qty, assignee) {
+  const k = resKey(name), same = bl.goals.find(x => resKey(x.name) === k);
+  const goals = same ? bl.goals.map(x => (x === same ? { ...x, qty: x.qty + qty } : x)) : [...bl.goals, { id: id(), name: canonRes(name), qty, made: 0 }];
+  const e = goalsError(goals); if (e) return e;
+  bl.goals = goals;
+  syncCraft(bl);
+  const free = assignee && !hasRecipe(k) && sharesOf(bl, k).find(i => !i.assignee && !i.done && i.needed >= qty);
+  if (free) {
+    if (free.needed === qty) free.assignee = assignee;
+    else { free.needed -= qty; free.gathered = Math.min(free.gathered, free.needed); D.items.push(newShare(bl, name, qty, assignee)); }
+    addMember(bl, assignee);
+  }
+  return null;
 }
 
 // ---------- a whole list at once: [{ name, qty }] pasted from a neural network's answer
 const MAX_LIST = 200;
-const hasRecipe = k => D.recipes.some(r => resKey(r.name) === k);
 /** Checks the list; returns { error } or { list } with repeated names summed. */
 function readList(items) {
   if (!Array.isArray(items) || !items.length) return { error: 'Список пуст' };
@@ -322,40 +365,15 @@ function readList(items) {
   }
   return { list };
 }
-/** Things with a recipe become goals, the rest plain shares. Changes nothing when it returns an error. */
+/** Changes nothing when it returns an error. */
 function applyList(bl, list, mode) {
-  const goals = bl.goals.map(g => ({ ...g })), plain = [];
-  for (const [k, x] of list) {
-    const g = goals.find(y => resKey(y.name) === k), own = sumNeeded(plainShares(bl, k));
-    if (mode === 'replace') {
-      if (own > x.qty) plain.push([k, x.name, x.qty]);
-      const rest = Math.max(0, x.qty - own);
-      if (g) g.qty = rest;
-      else if (rest && hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: rest, made: 0 });
-      else if (rest) plain.push([k, x.name, x.qty]);
-    } else if (g) g.qty += x.qty;
-    else if (hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: x.qty, made: 0 });
-    else plain.push([k, x.name, own + x.qty]);
-  }
-  const next = goals.filter(g => g.qty > 0);
-  if (plain.some(p => p[2] > MAX_NEED) || next.some(g => g.qty > MAX_NEED)) return 'Слишком большое количество';
-  const e = goalsError(next); if (e) return e;
-  for (const [k, name, total] of plain) fitShares(bl, plainShares(bl, k), name, total, false);
-  bl.goals = next;
-  syncCraft(bl);
-  return null;
-}
-/** Turn what is still missing of a plain resource into a goal, so it breaks down by its recipe. Gathered and handed-in parts stay. */
-function expandResource(bl, k) {
-  const its = plainShares(bl, k).filter(i => !i.done), missing = its.reduce((a, i) => a + Math.max(0, i.needed - i.gathered), 0);
   const goals = bl.goals.map(g => ({ ...g }));
-  if (missing) {
+  for (const [k, x] of list) {
     const g = goals.find(y => resKey(y.name) === k);
-    if (g) g.qty += missing; else goals.push({ id: id(), name: canonRes(its[0].resource), qty: missing, made: 0 });
+    if (!g) goals.push({ id: id(), name: canonRes(x.name), qty: x.qty, made: 0 });
+    else g.qty = mode === 'replace' ? x.qty : g.qty + x.qty;
   }
   const e = goalsError(goals); if (e) return e;
-  for (const i of its) i.needed = Math.min(i.needed, i.gathered);
-  D.items = D.items.filter(i => !(its.includes(i) && i.needed <= 0));
   bl.goals = goals;
   syncCraft(bl);
   return null;
@@ -396,6 +414,24 @@ function migrateData() {
   for (const c of D.colonies) c.owner ??= '';
   for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; for (const g of bl.goals) g.made ??= 0; }
 }
+// things without a recipe used to be shares only: list them among the goals, shares and progress stay as they are
+function migrateGoals() {
+  let changed = false;
+  for (const bl of D.builds) {
+    const plain = D.items.filter(i => i.buildId === bl.id && !i.craft);
+    if (!plain.length) continue;
+    let fresh = rootsSig(breakdown(D.recipes, demand(bl.goals)).roots) === bl.craftRoots;
+    for (const i of plain) {
+      const k = resKey(i.resource), g = bl.goals.find(x => resKey(x.name) === k);
+      if (g) g.qty += i.needed; else bl.goals.push({ id: id(), name: canonRes(i.resource), qty: i.needed, made: 0 });
+      i.craft = true;
+      if (hasRecipe(k)) fresh = false; // the build shows «Пересчитать», nothing is broken down behind anyone's back
+    }
+    if (fresh) bl.craftRoots = rootsSig(breakdown(D.recipes, demand(bl.goals)).roots);
+    changed = true;
+  }
+  if (changed) save();
+}
 // builds made before member lists existed: every player except the admin, plus anyone who already has a share there
 function migrateMembers() {
   let changed = false;
@@ -431,8 +467,8 @@ function distribute(bl, mode) {
   }
   const pools = new Map();
   for (const i of pooled) {
-    const k = (i.craft ? '+' : '-') + lc(i.resource);
-    const p = pools.get(k) || { resource: i.resource, craft: !!i.craft, amount: 0, created: i.created };
+    const k = resKey(i.resource);
+    const p = pools.get(k) || { resource: i.resource, amount: 0, created: i.created };
     p.amount += i.needed; p.created = Math.min(p.created, i.created); pools.set(k, p);
   }
   D.items = D.items.filter(i => !pooled.includes(i));
@@ -445,7 +481,7 @@ function distribute(bl, mode) {
     }
     let k = 0;
     for (const [pid, amount] of got) {
-      D.items.push({ id: id(), buildId: bl.id, resource: p.resource, needed: amount, assignee: pid, gathered: 0, done: false, craft: p.craft, created: p.created + k++ / 100 });
+      D.items.push({ id: id(), buildId: bl.id, resource: p.resource, needed: amount, assignee: pid, gathered: 0, done: false, craft: true, created: p.created + k++ / 100 });
       shares++;
     }
   }
@@ -462,7 +498,7 @@ function splitItem(i) {
   let g = i.gathered;
   ps.forEach((p, j) => {
     const take = Math.min(g, parts[j]); g -= take;
-    const d = { buildId: i.buildId, resource: i.resource, needed: parts[j], assignee: p.id, gathered: take, done: false, craft: !!i.craft, created: i.created + j / 10 };
+    const d = { buildId: i.buildId, resource: i.resource, needed: parts[j], assignee: p.id, gathered: take, done: false, craft: true, created: i.created + j / 10 };
     if (j === 0) Object.assign(i, d); else D.items.push({ id: id(), ...d });
   });
   return null;
@@ -472,7 +508,7 @@ function carveItem(i, amount, assignee) {
   if (i.done) return 'Доля уже сдана';
   if (!(amount >= 1 && amount < i.needed)) return `Можно отделить от 1 до ${i.needed - 1} шт.`;
   const keep = i.needed - amount, kept = Math.min(i.gathered, keep);
-  D.items.push({ id: id(), buildId: i.buildId, resource: i.resource, needed: amount, assignee, gathered: i.gathered - kept, done: false, craft: !!i.craft, created: i.created + 0.01 });
+  D.items.push({ id: id(), buildId: i.buildId, resource: i.resource, needed: amount, assignee, gathered: i.gathered - kept, done: false, craft: true, created: i.created + 0.01 });
   i.needed = keep; i.gathered = kept;
   return null;
 }
@@ -559,15 +595,20 @@ function snapshot(bl) {
   for (const [k, u] of undos) if (Date.now() - u.t > UNDO_MS) undos.delete(k);
   return token;
 }
+/** After syncCraft, which drops undos: keep this one, and remember the counts the action itself left. */
+function keepUndo(bl, token, snap) {
+  snap.after = new Map([...D.items.filter(i => i.buildId === bl.id).map(i => [i.id, i.gathered]), ...bl.goals.map(g => [g.id, g.made])]);
+  undos.set(token, snap);
+}
 function restore(bl, token) {
   const u = undos.get(token);
   if (!u || u.bid !== bl.id || Date.now() - u.t > UNDO_MS) return 'Отменить уже нельзя';
   undos.delete(token);
   const now = new Map(D.items.filter(i => i.buildId === bl.id).map(i => [i.id, i]));
   // shares that still exist keep what players marked in the meantime
-  const back = u.items.map(i => { const c = now.get(i.id); return c ? { ...i, gathered: c.gathered, done: c.done } : i; });
+  const back = u.items.map(i => { const c = now.get(i.id); return c && c.gathered !== u.after?.get(i.id) ? { ...i, gathered: c.gathered, done: c.done } : i; });
   D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
-  const made = new Map(bl.goals.map(g => [g.id, g.made]));
+  const made = new Map(bl.goals.filter(g => g.made !== u.after?.get(g.id)).map(g => [g.id, g.made]));
   bl.members = u.members; bl.goals = u.goals.map(g => ({ ...g, made: made.get(g.id) ?? g.made })); bl.craftRoots = u.craftRoots;
   if (u.recipe) D.recipes = D.recipes.filter(r => r.id !== u.recipe);
   return null;
@@ -722,6 +763,7 @@ async function api(req, res, url) {
     if (m === 'PATCH' && p[2] === 'goals' && p[3] && p[4] === 'made') {
       if (!canMark(u, bl)) return err(res, 403, 'Отмечать могут участники постройки');
       const g = bl.goals.find(x => x.id === p[3]); if (!g) return err(res, 404, 'Вещь не найдена');
+      if (!hasRecipe(resKey(g.name))) return err(res, 400, 'Эту вещь отмечают ниже, в таблице сырья');
       const made = int(b.made); if (made === null) return err(res, 400, 'Плохое число');
       g.made = Math.min(made, g.qty); save(); return ok();
     }
@@ -753,29 +795,39 @@ async function api(req, res, url) {
     if (p[2] === 'goals') {
       const g = p[3] ? bl.goals.find(x => x.id === p[3]) : null;
       if (p[3] && !g) return err(res, 404, 'Вещь не найдена');
-      let goals = null;
-      if (m === 'DELETE' && g) goals = bl.goals.filter(x => x !== g);
-      else if ((m === 'POST' && !g) || (m === 'PATCH' && g)) {
-        const qty = int(b.qty), name = g ? g.name : str(b.name, 1, 60);
+      if (m === 'POST' && !g) {
+        const qty = int(b.qty), name = str(b.name, 1, 60);
         if (!qty || !name) return err(res, 400, 'Укажите вещь и количество');
-        const same = g || bl.goals.find(x => resKey(x.name) === resKey(name));
-        goals = same
-          ? bl.goals.map(x => (x === same ? { ...x, qty: g ? qty : x.qty + qty } : x))
-          : [...bl.goals, { id: id(), name: canonRes(name), qty, made: 0 }];
-        const e = goalsError(goals); if (e) return err(res, 400, e);
+        const e = addGoal(bl, name, qty, b.assignee && eligible(bl, b.assignee) ? b.assignee : ''); if (e) return err(res, 400, e);
+        save(); return ok();
       }
-      if (goals) { bl.goals = goals; syncCraft(bl); save(); return ok(); }
+      if (g && (m === 'DELETE' || m === 'PATCH')) {
+        const qty = 'qty' in b ? int(b.qty) : g.qty, name = 'name' in b ? str(b.name, 1, 60) : g.name;
+        if (m === 'PATCH' && (!qty || !name)) return err(res, 400, 'Укажите вещь и количество');
+        const from = resKey(g.name), to = resKey(name);
+        if (m === 'PATCH' && bl.goals.some(x => x !== g && resKey(x.name) === to)) return err(res, 400, 'Такая вещь уже есть в списке');
+        const goals = m === 'DELETE' ? bl.goals.filter(x => x !== g) : bl.goals.map(x => (x === g ? { ...x, qty, name: canonRes(name) } : x));
+        const e = goalsError(goals); if (e) return err(res, 400, e);
+        const token = snapshot(bl), snap = undos.get(token);
+        // a raw thing renamed keeps its shares, unless other things use them too
+        if (from !== to && !hasRecipe(from) && !hasRecipe(to) && !sharesOf(bl, to).length && sumNeeded(sharesOf(bl, from)) === g.qty)
+          for (const i of sharesOf(bl, from)) i.resource = canonRes(name);
+        bl.goals = goals;
+        syncCraft(bl);
+        keepUndo(bl, token, snap);
+        save(); return ok({ undo: token });
+      }
     }
     if (m === 'POST' && p[2] === 'import') {
       const l = readList(b.items); if (l.error) return err(res, 400, l.error);
       const token = snapshot(bl), snap = undos.get(token);
       const e = applyList(bl, l.list, b.mode === 'replace' ? 'replace' : 'add');
       if (e) { undos.delete(token); return err(res, 400, e); }
-      undos.set(token, snap); // syncCraft dropped it
+      keepUndo(bl, token, snap);
       save(); return ok({ undo: token });
     }
     if (m === 'POST' && p[2] === 'expand') {
-      const k = resKey(b.resource), its = D.items.filter(i => i.buildId === bl.id && resKey(i.resource) === k);
+      const k = resKey(b.resource), its = sharesOf(bl, k);
       if (!its.length) return err(res, 404, 'Ресурс не найден');
       let r = null;
       if (b.from) {
@@ -783,16 +835,21 @@ async function api(req, res, url) {
         r = readRecipe({ name: its[0].resource, out: b.out, from: b.from }); if (r.error) return err(res, 400, r.error);
         r = { id: id(), ...r };
       } else if (!hasRecipe(k)) return err(res, 400, 'У этой вещи нет рецепта');
+      if (r) D.recipes.push(r);
+      const e = goalsError(bl.goals);
+      if (e) { if (r) D.recipes = D.recipes.filter(x => x !== r); return err(res, 400, e); }
       const token = snapshot(bl), snap = undos.get(token);
-      if (r) { D.recipes.push(r); snap.recipe = r.id; }
-      const e = expandResource(bl, k);
-      if (e) { undos.delete(token); if (r) D.recipes = D.recipes.filter(x => x !== r); return err(res, 400, e); }
-      undos.set(token, snap);
+      if (r) snap.recipe = r.id;
+      syncCraft(bl);
+      keepUndo(bl, token, snap);
       save(); return ok({ undo: token });
     }
     if (m === 'POST' && p[2] === 'recalc') {
       const e = goalsError(bl.goals); if (e) return err(res, 400, e);
-      syncCraft(bl); save(); return ok();
+      const token = snapshot(bl), snap = undos.get(token);
+      syncCraft(bl);
+      keepUndo(bl, token, snap);
+      save(); return ok({ undo: token });
     }
     if (m === 'DELETE' && p[2] === 'members' && p[3]) {
       const pid = p[3];
@@ -814,20 +871,18 @@ async function api(req, res, url) {
     const resource = str(b.resource, 1, 60), needed = int(b.needed);
     if (!resource || !needed) return err(res, 400, 'Укажите ресурс и количество');
     const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
-    if (assignee) addMember(bl, assignee);
-    D.items.push({ id: id(), buildId: b.buildId, resource: canonRes(resource), needed, assignee, gathered: 0, done: false, created: Date.now() });
+    const e = addGoal(bl, resource, needed, assignee); if (e) return err(res, 400, e);
     save(); return ok();
   }
   if (p[0] === 'items' && p[1]) {
     const i = item(p[1]), bl = build(i.buildId); // seen by u: checked above
     if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
+    // the shares follow the goals: amounts and names change there
+    if ((m === 'DELETE' && !p[2]) || 'needed' in b || 'resource' in b) return err(res, 400, 'Это меняется вверху, в списке «Нужно для постройки»');
     if (m === 'PATCH' && !p[2]) {
       if ('assignee' in b) { if (b.assignee && !eligible(bl, b.assignee)) return err(res, 400, 'Этого игрока нет в колонии'); i.assignee = b.assignee || ''; addMember(bl, i.assignee); }
-      if ('needed' in b) { const n = int(b.needed); if (!n) return err(res, 400, 'Плохое число'); i.needed = n; }
-      if ('resource' in b) { const r = str(b.resource, 1, 60); if (!r) return err(res, 400, 'Название: до 60 символов'); i.resource = canonRes(r); }
       save(); return ok();
     }
-    if (m === 'DELETE' && !p[2]) { D.items = D.items.filter(x => x !== i); save(); return ok(); }
     if (m === 'POST' && p[2] === 'split') { const e = splitItem(i); if (e) return err(res, 400, e); save(); return ok(); }
     if (m === 'POST' && p[2] === 'carve') {
       const amount = int(b.amount); if (amount === null) return err(res, 400, 'Плохое число');
@@ -1025,6 +1080,7 @@ const server = http.createServer(async (req, res) => {
   migrateData();
   ensureAdmin();
   migrateMembers();
+  migrateGoals();
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)

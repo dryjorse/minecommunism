@@ -384,7 +384,7 @@ public class ChecklistScreen extends ManageScreen {
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
-            yy = its.isEmpty() ? wrap(manages(b) ? "Добавьте нужные ресурсы ниже." : "Ресурсы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
+            yy = its.isEmpty() ? wrap(manages(b) ? "Добавьте нужные предметы ниже." : "Предметы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
             return manages(b) ? manage(b, its, x + 10, yy + 8, cw - 20) : yy;
         });
     }
@@ -408,7 +408,7 @@ public class ChecklistScreen extends ManageScreen {
     private int goals(Model.Build b, int x, int y, int cw) {
         List<Model.Goal> list = b.goals.stream().sorted(Comparator.comparing(q -> q.made >= q.qty)).toList();
         long ready = list.stream().filter(q -> q.made >= q.qty).count();
-        big("Нужно скрафтить", x, y, 1.2f, ink, false);
+        big("Нужно для постройки", x, y, 1.2f, ink, false);
         String r = "готово " + ready + " из " + list.size();
         text(r, x + cw - width(r), y + 2, ready == list.size() ? ok : mut);
         y += 14;
@@ -443,7 +443,7 @@ public class ChecklistScreen extends ManageScreen {
         icon(q.name, x + 5, y + 5, 24);
         int xw = manages(b) ? confirmWidth("goal:" + q.id, "×", "Убрать?") + 3 : 0;
         textFit(q.name, x + 34, y + 6, gw - 38 - xw, ink);
-        if (xw > 0) confirm("goal:" + q.id, "×", "Убрать?", x + gw - xw, y + 3, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/goals/" + q.id, null, r -> null, null));
+        if (xw > 0) confirm("goal:" + q.id, "×", "Убрать?", x + gw - xw, y + 3, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/goals/" + q.id, null, r -> q.name + ": убрано из постройки", null));
         String n = made + " / " + q.qty + " шт.";
         text(n, x + 34, y + 17, done ? ok : mid);
         bar(x + 5, y + 32, gw - 10, 5, q.qty == 0 ? 0 : (double) made / q.qty);
@@ -453,6 +453,9 @@ public class ChecklistScreen extends ManageScreen {
             StringBuilder t = new StringBuilder();
             for (Model.Amount a : r.from) t.append(t.isEmpty() ? "Из: " : ", ").append(a.name).append(' ').append(a.qty * (long) crafts);
             textFit(t.toString(), x + 5, y + 39, gw - 10, mut);
+        } else { // a raw thing: the site counts it from the table below
+            textFit(done ? "Собрано" : "Добыть: отмечают ниже, в сырье", x + 5, y + 39, gw - 10, mut);
+            return;
         }
         if (!mark) return;
         int cx = counter("g:" + q.id, made, q.qty, x + 5, y + 49, v -> store.setMade(b, q, v)) + 4;
@@ -583,8 +586,8 @@ public class ChecklistScreen extends ManageScreen {
         boolean assign = manages(b);
         if (assign) {
             if (over(nx - 2, y, right - nx, 20)) rect(nx - 2, y + 1, right - nx, 18, soft);
-            tip(nx - 2, y, right - nx, 20, "Сменить, кто добывает, или удалить долю");
-            hit(nx - 2, y, right - nx, 20, "assign", () -> { click(); pickAssignee(b, "Кто добывает: " + i.resource, id -> run("PATCH", "/api/items/" + i.id, Map.of("assignee", id), r -> null, null), deleteShare(i)); });
+            tip(nx - 2, y, right - nx, 20, "Сменить, кто добывает");
+            hit(nx - 2, y, right - nx, 20, "assign", () -> { click(); pickAssignee(b, "Кто добывает: " + i.resource, id -> run("PATCH", "/api/items/" + i.id, Map.of("assignee", id), r -> null, null)); });
         }
         if (who.isEmpty()) textFit("свободная часть" + (assign ? " ▾" : ""), nx, y + 7, right - nx, mut);
         else {

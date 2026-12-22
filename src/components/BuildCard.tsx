@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { addGoal, addItem, deleteBuild, distribute, editBuild, importList, perform, withUndo } from '../api/actions';
+import { addGoal, deleteBuild, distribute, editBuild, importList, perform, withUndo } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
 import { clampInt, isTemp, pct, progressOf } from '../lib/game';
@@ -25,14 +25,14 @@ function AddResourceForm({ buildId }: { buildId: string }) {
     e.preventDefault();
     const needed = clampInt(qty) * Number(unit);
     if (!resource.trim() || !needed) return;
-    if (recipe) void perform(addGoal(buildId, recipe.name, needed), `${recipe.name}: сырьё посчитано`);
-    else void perform(addItem({ buildId, resource: resource.trim(), needed, assignee }));
+    const name = recipe?.name ?? resource.trim();
+    void perform(addGoal(buildId, name, needed, recipe ? '' : assignee), recipe ? `${name}: сырьё посчитано` : `${name}: добавлено`);
     setResource('');
     nameRef.current?.focus();
   };
   return (
     <form className="row addres" onSubmit={submit}>
-      <input ref={nameRef} list="res-list" placeholder="Вещь или ресурс, напр. Верстак" required maxLength={60} aria-label="Ресурс" value={resource} onChange={e => setResource(e.target.value)} />
+      <input ref={nameRef} list="res-list" placeholder="Предмет, напр. Верстак" required maxLength={60} aria-label="Предмет" value={resource} onChange={e => setResource(e.target.value)} />
       <input type="number" min={1} required aria-label="Количество" value={qty} onChange={e => setQty(e.target.value)} />
       <select aria-label="Единица" value={unit} onChange={e => setUnit(e.target.value)}>
         <option value="64">стаков</option>
@@ -45,7 +45,7 @@ function AddResourceForm({ buildId }: { buildId: string }) {
       {d?.isAdmin && <PictureButton name={resource} />}
       <button className="btn go">Добавить</button>
       <datalist id="res-list">{names.map(n => <option key={n} value={n} />)}</datalist>
-      {recipe && <span className="muted small addres-hint">Есть рецепт: в таблицу попадёт сырьё, а не сама вещь.</span>}
+      {recipe && <span className="muted small addres-hint">Есть рецепт: сырьё для него посчитается само.</span>}
     </form>
   );
 }
@@ -69,11 +69,8 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
     setAssigning(false);
   };
 
-  // how much of each thing the build already asks for; raw resources of crafted things are not counted
-  const have = new Map<string, number>();
-  if (importing) for (const x of [...build.goals, ...items.filter(i => !i.craft).map(i => ({ name: i.resource, qty: i.needed }))]) {
-    have.set(nameKey(x.name), (have.get(nameKey(x.name)) ?? 0) + x.qty);
-  }
+  // how much of each thing the build already asks for
+  const have = new Map(build.goals.map(g => [nameKey(g.name), g.qty]));
 
   const title = <h2>{build.name}</h2>;
   return (
@@ -115,7 +112,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
       {items.length ? (
         <ResourceTable items={items} />
       ) : (
-        <p className="muted">{admin ? 'Добавьте нужные ресурсы ниже.' : 'Ресурсы ещё не добавлены.'}</p>
+        <p className="muted">{admin ? 'Добавьте нужные предметы ниже.' : 'Предметы ещё не добавлены.'}</p>
       )}
       {admin && (
         <>

@@ -173,19 +173,12 @@ abstract class ManageScreen extends Ui {
         return f.y + BTN_H;
     }
 
-    void pickAssignee(Model.Build b, String title, Consumer<String> chosen, Option... more) {
+    void pickAssignee(Model.Build b, String title, Consumer<String> chosen) {
         List<Option> o = new ArrayList<>();
         o.add(new Option("— никто —", false, () -> chosen.accept("")));
         for (Model.Player p : s.players) if (b.members.contains(p.id)) o.add(new Option(p.name, true, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && eligible(b, p.id)) o.add(new Option(p.name + " (станет участником)", false, () -> chosen.accept(p.id)));
-        o.addAll(List.of(more));
         pick(title, o);
-    }
-
-    Option deleteShare(Model.Item i) {
-        return new Option("Удалить эту долю…", false, () -> pick("Удалить: " + i.resource + ", " + i.needed + " шт.?", List.of(
-                new Option("Да, удалить", true, () -> run("DELETE", "/api/items/" + i.id, null, r -> i.resource + ": доля удалена", null)),
-                new Option("Отмена", false, () -> {}))));
     }
 
     private boolean stacks = true;
@@ -194,7 +187,7 @@ abstract class ManageScreen extends Ui {
     int manage(Model.Build b, List<Model.Item> its, int x, int y, int cw) {
         rect(x, y, cw, 1, soft);
         y += 6;
-        big("Добавить ресурс", x, y, 1.2f, ink, false);
+        big("Добавить предмет", x, y, 1.2f, ink, false);
         y += 14;
         boolean recipe = crafted.contains(Names.key(field("add.name")));
         Model.Player who = recipe || !eligible(b, assignee) ? null : playerById.get(assignee);
@@ -204,23 +197,21 @@ abstract class ManageScreen extends Ui {
             long n = number("add.qty") * (stacks ? 64L : 1);
             if (name.isEmpty() || n <= 0) { say("Впишите вещь и количество", true, null); return; }
             Consumer<Model.State> clear = r -> { texts.remove("add.name"); texts.remove("add.qty"); };
-            if (recipe) run("POST", "/api/builds/" + b.id + "/goals", Map.of("name", name, "qty", n), r -> name + ": сырьё посчитано", clear);
-            else run("POST", "/api/items", Map.of("buildId", b.id, "resource", name, "needed", n, "assignee", who == null ? "" : who.id), r -> name + ": добавлено", clear);
+            run("POST", "/api/builds/" + b.id + "/goals", Map.of("name", name, "qty", n, "assignee", who == null ? "" : who.id), r -> name + (recipe ? ": сырьё посчитано" : ": добавлено"), clear);
         };
         int nw = Math.min(170, cw);
         Flow f = new Flow(x, y, cw, 21).place(nw);
-        input("add.name", "Вещь или ресурс", pool, f.x, f.y, nw, add);
+        input("add.name", "Предмет", pool, f.x, f.y, nw, add);
         f.place(38); digits("add.qty", f.x, f.y, 38, add);
         f.place(buttonWidth(unit)); button(unit, f.x, f.y + 1, Look.PLAIN, true, () -> stacks = !stacks); tip(f.x, f.y, buttonWidth(unit), 17, "Нажмите, чтобы сменить: стаки или штуки");
         f.place(buttonWidth(to)); button(to, f.x, f.y + 1, Look.PLAIN, !recipe, () -> pickAssignee(b, "Кто добывает", id -> assignee = id));
         f.place(buttonWidth("Добавить")); button("Добавить", f.x, f.y + 1, Look.GO, !working, () -> { blur(); add.run(); });
         y = f.y + 21;
-        if (recipe) y = wrap("Есть рецепт: в таблицу попадёт сырьё, а не сама вещь.", x, y, cw, mut) + 2;
+        if (recipe) y = wrap("Есть рецепт: сырьё для него посчитается само.", x, y, cw, mut) + 2;
 
         if (importing(b.id)) {
             Map<String, Integer> have = new HashMap<>();
             for (Model.Goal q : b.goals) have.merge(Names.key(q.name), q.qty, Integer::sum);
-            for (Model.Item i : its) if (!i.craft) have.merge(Names.key(i.resource), i.needed, Integer::sum);
             y = importList(have, "Внести всё", "", x, y + 4, cw, (list, replace) -> run("POST", "/api/builds/" + b.id + "/import",
                     Map.of("items", list, "mode", replace ? "replace" : "add"), r -> "Внесено строк: " + list.size(), r -> imp = null)) + 6;
         }

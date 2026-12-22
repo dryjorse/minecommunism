@@ -1,4 +1,4 @@
-import { changeMade, deleteGoal, editGoal, perform, recalcBuild } from '../api/actions';
+import { changeMade, deleteGoal, editGoal, recalcBuild, withUndo } from '../api/actions';
 import type { Build, Goal } from '../api/types';
 import { useData, type Data } from '../api/useData';
 import { STACK, clampInt, stacks } from '../lib/game';
@@ -19,19 +19,19 @@ function GoalCard({ goal: g, build, manage, d }: { goal: Goal; build: Build; man
       <div className="goal-top">
         <ItemIcon name={g.name} size="lg" />
         <div className="goal-name">
-          <b>{g.name}</b>
+          <InlineEdit label="название предмета" value={g.name} canEdit={manage} maxLength={60} onSave={name => void withUndo(build.id, editGoal(build.id, g.id, { name }), () => `Теперь это «${name}»`)} display={<b>{g.name}</b>} />
           <span className="goal-qty">
             <span>{made} / </span>
-            <InlineEdit label={`сколько: ${g.name}, шт.`} type="number" value={String(g.qty)} canEdit={manage} onSave={v => void perform(editGoal(build.id, g.id, clampInt(v)))} display={<span>{g.qty}</span>} />
+            <InlineEdit label={`сколько: ${g.name}, шт.`} type="number" value={String(g.qty)} canEdit={manage} onSave={v => void withUndo(build.id, editGoal(build.id, g.id, { qty: clampInt(v) }), () => `${g.name}: теперь нужно ${clampInt(v)} шт.`)} display={<span>{g.qty}</span>} />
             <span> шт.</span>
             {g.qty >= STACK && <span className="muted small"> ({stacks(g.qty)})</span>}
           </span>
         </div>
-        {manage && <ConfirmButton className="chip-x" title={`Убрать ${g.name}`} confirmText="Убрать?" onConfirm={() => void perform(deleteGoal(build.id, g.id))}>×</ConfirmButton>}
+        {manage && <ConfirmButton className="chip-x" title={`Убрать из постройки: ${g.name}`} confirmText="Убрать?" onConfirm={() => void withUndo(build.id, deleteGoal(build.id, g.id), () => `${g.name}: убрано из постройки`)}>×</ConfirmButton>}
       </div>
       <div className="goal-bar" aria-hidden="true"><i style={{ width: `${(made / g.qty) * 100}%` }} /></div>
-      {recipe && <p className="muted small goal-from">Из: {recipe.from.map(f => `${f.name} ${f.qty * crafts}`).join(', ')}</p>}
-      {d.canMark(build) ? (
+      {recipe ? <p className="muted small goal-from">Из: {recipe.from.map(f => `${f.name} ${f.qty * crafts}`).join(', ')}</p> : <p className="muted small goal-from">{done ? 'Собрано' : 'Добыть: отмечают ниже, в сырье'}</p>}
+      {recipe && d.canMark(build) ? (
         <div className="goal-act">
           <Counter compact value={made} max={g.qty} label={`Скрафчено: ${g.name}`} change={change} />
           {done
@@ -43,7 +43,7 @@ function GoalCard({ goal: g, build, manage, d }: { goal: Goal; build: Build; man
   );
 }
 
-/** The things the build is about: big cards with crafted counts. Raw resources for them are shares in the table below. */
+/** The things the build is about: big cards. Crafted ones are marked here, raw ones (no recipe) follow the table of raw resources below. */
 export function BuildGoals({ build, manage }: { build: Build; manage: boolean }) {
   const { data: d } = useData();
   const { steps, stale } = build.craft;
@@ -54,7 +54,7 @@ export function BuildGoals({ build, manage }: { build: Build; manage: boolean })
     <section className="goals">
       {goals.length > 0 && (
         <div className="goals-head">
-          <h3>Нужно скрафтить</h3>
+          <h3>Нужно для постройки</h3>
           <span className={ready === goals.length ? 'goal-ok' : ''}>готово {ready} из {goals.length}</span>
         </div>
       )}
@@ -64,7 +64,7 @@ export function BuildGoals({ build, manage }: { build: Build; manage: boolean })
       {stale && (
         <p className="stale">
           Рецепты изменились, и сырьё ниже посчитано по старым.{' '}
-          {manage && <button type="button" className="btn sm" onClick={() => void perform(recalcBuild(build.id), 'Сырьё пересчитано')}>Пересчитать</button>}
+          {manage && <button type="button" className="btn sm" onClick={() => void withUndo(build.id, recalcBuild(build.id), () => 'Сырьё пересчитано')}>Пересчитать</button>}
         </p>
       )}
       {steps.length > 0 && (
