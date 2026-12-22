@@ -9,6 +9,8 @@ public final class Model {
 
     public static class State {
         public long v;
+        /** only in the answer to a colony report: linked, waiting, ignored */
+        public String status;
         public Me me;
         public boolean invite;
         public List<Build> builds;
@@ -37,7 +39,7 @@ public final class Model {
 
     public static class Recipe { public String id, name; public int out; public List<Amount> from; }
 
-    public static class Colony { public String id, name, color, owner; public List<String> members; }
+    public static class Colony { public String id, name, color, owner; public List<String> members, missing, conflicts; public boolean linked; }
 
     public static class Build {
         public String id, name, desc, colonyId;

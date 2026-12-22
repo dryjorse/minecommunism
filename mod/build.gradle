@@ -7,8 +7,10 @@ group = mod_group_id
 base { archivesName = mod_id }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
-// automatic screenshots for development, not packed into the jar
+// dev: automatic screenshots, not packed into the jar
 sourceSets {
+    // signatures of MineColonies to compile against, not packed either
+    stubs { compileClasspath += configurations.minecraft }
     dev {
         compileClasspath += main.output + main.compileClasspath
         runtimeClasspath += main.output + main.runtimeClasspath
@@ -26,6 +28,7 @@ minecraft {
             args '--width', findProperty('w') ?: '1280', '--height', findProperty('h') ?: '720'
             if (project.hasProperty('shots')) property 'minecommunism.shots', file(findProperty('shots')).absolutePath
             // a throwaway home, so test keys never mix with the real one
+            if (project.hasProperty('server')) property 'minecommunism.server', findProperty('server')
             if (project.hasProperty('home')) property 'user.home', findProperty('home')
             mods {
                 "${mod_id}" {
@@ -37,7 +40,14 @@ minecraft {
     }
 }
 
+// real mods for a test run: -Pmods=folder with files named <mod>-1.jar
+if (project.hasProperty('mods')) repositories { flatDir { dirs findProperty('mods') } }
+
 dependencies {
+    compileOnly sourceSets.stubs.output
+    if (project.hasProperty('mods')) fileTree(findProperty('mods')).matching { include '*-1.jar' }.each {
+        runtimeOnly fg.deobf("local:${it.name - '-1.jar'}:1")
+    }
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
 }
 

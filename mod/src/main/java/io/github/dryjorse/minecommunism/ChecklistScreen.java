@@ -265,6 +265,7 @@ public class ChecklistScreen extends Ui {
             if (!all.isEmpty()) bar(tx, y1 + 25, x + cw - 10 - tx, 7, p);
             return y1 + 32;
         }) + 8;
+        for (Store.Sent c : store.colonies()) y = colonyCard(c, x, y, cw) + 8;
 
         if (!active.isEmpty()) y = card(x, y, cw, line, y1 -> taskList("Нужно добыть", active, x, y1, cw)) + 8;
         else {
@@ -281,6 +282,27 @@ public class ChecklistScreen extends Ui {
             return toggled.getOrDefault("my-done", false) ? taskRows(done, x, y2, cw) : y2;
         }) + 8;
         return y;
+    }
+
+    /** The player's own colony in MineColonies and what the site says about it. */
+    private int colonyCard(Store.Sent c, int x, int y, int cw) {
+        boolean linked = c.status.equals("linked");
+        Model.Colony on = linked ? s.colonies.stream().filter(k -> k.linked && s.me.id.equals(k.owner) && k.name.equalsIgnoreCase(c.now.name())).findFirst().orElse(null) : null;
+        String text = !c.error.isEmpty() ? c.error : switch (c.status) {
+            case "linked" -> "Связана с сайтом, название и состав обновляются сами.";
+            case "waiting" -> s.me.admin ? "Подтвердите её на сайте, вкладка «Колонии»." : "Ждёт подтверждения админа.";
+            case "ignored" -> "Админ скрыл эту заявку.";
+            default -> "Отправляю на сайт...";
+        };
+        return card(x, y, cw, linked ? line : mid, y1 -> {
+            String count = c.now.members().size() + " " + plural(c.now.members().size(), "игрок", "игрока", "игроков");
+            text(count, x + cw - 10 - width(count), y1, mut);
+            textFit("Ваша колония: " + c.now.name(), x + 10, y1, cw - 28 - width(count), ink);
+            int y2 = wrap(text, x + 10, y1 + 12, cw - 20, linked ? mut : mid);
+            if (on != null && on.missing != null && !on.missing.isEmpty()) y2 = wrap("Ещё не заходили в мод или на сайт: " + String.join(", ", on.missing), x + 10, y2, cw - 20, mut);
+            if (on != null && on.conflicts != null && !on.conflicts.isEmpty()) y2 = wrap("Уже в другой колонии на сайте: " + String.join(", ", on.conflicts), x + 10, y2, cw - 20, mid);
+            return y2;
+        });
     }
 
     private int fold(String id, String label, int x, int y, int cw) {

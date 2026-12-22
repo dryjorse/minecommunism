@@ -26,6 +26,7 @@ import java.util.List;
 /**
  * Not part of the mod's jar. With -Pshots=script.txt the game opens the window, follows the script and quits.
  * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | scroll N | build ID | my | close | open
+ * colony NAME NICK:RANK... (founds a MineColonies colony, or adds the players to it; ranks: 1 officer, 2 friend, 3 neutral, 4 hostile)
  * world (creates and enters a flat world) | press CODE (through the game's own keyboard handler)
  */
 @Mod.EventBusSubscriber(modid = MineCommunism.ID, value = Dist.CLIENT)
@@ -73,9 +74,29 @@ public final class Shots {
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 1, 0);
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 0, 0);
             }
+            case "colony" -> { String[] q = a.split(" "); mc.getSingleplayerServer().execute(() -> colony(mc, q[0], q)); }
             default -> { }
         }
     }
+
+    /** By reflection: only a run with the real MineColonies needs this. */
+    private static void colony(Minecraft mc, String name, String[] nicks) {
+        try {
+            var player = mc.getSingleplayerServer().getPlayerList().getPlayers().get(0);
+            Class<?> im = Class.forName("com.minecolonies.api.colony.IColonyManager"), ic = Class.forName("com.minecolonies.api.colony.IColony"),
+                    ip = Class.forName("com.minecolonies.api.colony.permissions.IPermissions"), rank = Class.forName("com.minecolonies.api.colony.permissions.Rank");
+            Object m = im.getMethod("getInstance").invoke(null);
+            if (founded == null) founded = im.getMethod("createColony", net.minecraft.world.level.Level.class, net.minecraft.core.BlockPos.class, net.minecraft.world.entity.player.Player.class, String.class, String.class)
+                    .invoke(m, player.level(), player.blockPosition(), player, name, "Medieval Oak");
+            Object p = ic.getMethod("getPermissions").invoke(founded);
+            for (int k = 1; k < nicks.length; k++) {
+                String[] q = nicks[k].split(":");
+                ip.getMethod("addPlayer", java.util.UUID.class, String.class, rank).invoke(p, java.util.UUID.nameUUIDFromBytes(q[0].getBytes()), q[0], ip.getMethod("getRank", int.class).invoke(p, Integer.parseInt(q[1])));
+            }
+            MineCommunism.LOG.info("[shots] colony {} ready", founded);
+        } catch (Exception e) { MineCommunism.LOG.error("[shots] colony", e); }
+    }
+    private static Object founded;
 
     private static void open(Minecraft mc) { screen = new ChecklistScreen(null); mc.setScreen(screen); }
 }

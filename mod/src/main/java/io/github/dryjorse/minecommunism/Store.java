@@ -8,6 +8,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -62,11 +63,15 @@ public final class Store {
     void opened(Consumer<String> onError) {
         this.onError = onError;
         open = true;
-        String nick = nick(), site = MineCommunism.SITE.get().replaceAll("/+$", "");
-        if (api == null || !api.nick.equals(nick) || !api.base.equals(site)) {
-            api = null; server = null; view = null; drafts.clear(); phase = Phase.CONNECTING;
-        }
+        sameAccount();
         if (phase == Phase.READY) { fetch(); listen(); } else if (!busy) connect();
+    }
+
+    /** Starts over when the nick in the game or the site's address has changed. */
+    private void sameAccount() {
+        String nick = nick(), site = MineCommunism.SITE.get().replaceAll("/+$", "");
+        if (api != null && api.nick.equals(nick) && api.base.equals(site)) return;
+        api = null; server = null; view = null; drafts.clear(); reports.clear(); phase = Phase.CONNECTING;
     }
 
     void closed() {
@@ -216,6 +221,7 @@ public final class Store {
 
     /** Runs every client tick, also while the window is closed, so nothing marked is lost. */
     void tick() {
+        if (++ticks % 40 == 0) reportColonies();
         if (phase != Phase.READY || drafts.isEmpty()) return;
         long now = System.currentTimeMillis();
         for (var e : List.copyOf(drafts.entrySet())) {
@@ -241,6 +247,54 @@ public final class Store {
         draft(g.id, "/api/builds/" + b.id + "/goals/" + g.id + "/made", Math.max(0, Math.min(g.qty, made)), null);
     }
     void take(Model.Item i) { write("POST", "/api/items/" + i.id + "/take", null); }
+
+    // ---------- the player's own colony goes to the site by itself, also while the window is closed
+
+    static final class Sent {
+        Colonies.Report now;
+        /** linked, waiting, ignored; empty until the site has answered */
+        String status = "", error = "";
+        private Colonies.Report sent;
+        private long next, seen;
+        private boolean sending;
+    }
+    private final Map<String, Sent> reports = new LinkedHashMap<>();
+    private int ticks;
+    private long retry;
+
+    List<Sent> colonies() { return List.copyOf(reports.values()); }
+
+    private void reportColonies() {
+        List<Colonies.Report> mine = Colonies.mine(nick());
+        // forgotten when the player leaves the world, so the next visit reports again
+        reports.keySet().removeIf(k -> mine.stream().noneMatch(r -> r.key().equals(k)));
+        if (mine.isEmpty()) return;
+        sameAccount();
+        for (Colonies.Report r : mine) reports.computeIfAbsent(r.key(), k -> new Sent()).now = r;
+        long now = System.currentTimeMillis();
+        if (phase != Phase.READY) {
+            // sign in quietly; whatever needs the player's answer waits for the window
+            if (!busy && !open && now >= retry && (api == null || phase == Phase.FAILED)) { retry = now + 120_000; connect(); }
+            return;
+        }
+        for (Sent x : reports.values()) {
+            // with the window open, a change on the site may be the admin's answer
+            boolean ask = !x.now.equals(x.sent) || open && server.v != x.seen;
+            if (x.sending || now < x.next || !ask) continue;
+            Colonies.Report r = x.now;
+            Api a = api;
+            long n = ++asked;
+            x.sending = true;
+            a.send("POST", "/api/mod/colony", r).whenComplete((s, e) -> main(() -> {
+                x.sending = false;
+                x.next = System.currentTimeMillis() + (e == null ? 10_000 : 60_000);
+                if (a != api || phase != Phase.READY) return;
+                if (e != null) { x.error = Api.failure(e).getMessage(); return; }
+                x.sent = r; x.seen = s.v; x.error = ""; x.status = s.status == null ? "" : s.status;
+                accept(s, n);
+            }));
+        }
+    }
 
     // ---------- the admin's pictures, for things the game does not have
 
