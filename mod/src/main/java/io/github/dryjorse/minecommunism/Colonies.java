@@ -24,7 +24,7 @@ final class Colonies {
 
     /** the site's rule for nicks: MineColonies may also list stand-ins that are not players */
     private static final Pattern NICK = Pattern.compile("[\\p{L}\\p{N}_.\\- ]{2,32}");
-    private static boolean broken;
+    private static boolean broken, warned;
 
     /** Colonies this player owns in the current world. Worlds on this computer do not count. */
     static List<Report> mine(String nick) {
@@ -35,8 +35,10 @@ final class Colonies {
         if (server.isBlank()) return List.of();
         try { return Reader.read(mc.level, server.trim(), nick); }
         catch (RuntimeException | LinkageError e) {
-            broken = true; // another version of MineColonies: the rest of the mod keeps working
-            MineCommunism.LOG.warn("Cannot read colonies from MineColonies", e);
+            // another version of MineColonies: stop asking, the rest of the mod keeps working. Anything else may pass, so try again
+            broken = e instanceof LinkageError;
+            if (!warned) MineCommunism.LOG.warn("Cannot read colonies from MineColonies", e);
+            warned = true;
             return List.of();
         }
     }
