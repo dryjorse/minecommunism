@@ -15,6 +15,26 @@ export const clampInt = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
 /** Counted towards progress: all of it once handed in, otherwise what is gathered (up to the need). */
 export const gotOf = (i: Item) => (i.done ? i.needed : Math.min(i.needed, i.gathered));
 
+/** Spread a total over shares: each is filled up to its need, the last one takes whatever is left. */
+export function spread(total: number, shares: Item[]): number[] {
+  let left = Math.max(0, total);
+  return shares.map((s, k) => {
+    const v = k === shares.length - 1 ? left : Math.min(left, s.needed);
+    left -= v;
+    return v;
+  });
+}
+
+/** One task out of several shares of the same resource (they are stored apart, shown as one). */
+export function mergeShares(shares: Item[]): Item {
+  return {
+    ...shares[0],
+    needed: shares.reduce((a, i) => a + i.needed, 0),
+    gathered: shares.reduce((a, i) => a + i.gathered, 0),
+    done: shares.every(i => i.done),
+  };
+}
+
 export function progressOf(items: Item[]): number {
   let need = 0, got = 0;
   for (const i of items) {

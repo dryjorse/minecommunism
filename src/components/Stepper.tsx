@@ -38,16 +38,20 @@ export function Counter({ value, max, label, change, compact = false, children }
 }
 
 /** `full` adds «+1 стак» and «Всё собрал»; the compact form (table rows) has a small «+ст». */
-export function GatheredStepper({ item, full = false }: { item: Item; full?: boolean }) {
-  const add = (d: number) => changeGathered(item.id, g => g + d);
+export function GatheredStepper({ item, full = false, change = f => changeGathered(item.id, f) }: {
+  item: Item;
+  full?: boolean;
+  change?: (f: (current: number, item: Item) => number) => void;
+}) {
+  const add = (d: number) => change(g => g + d);
   return (
-    <Counter value={item.gathered} label={`Собрано: ${item.resource}`} compact={!full} change={f => changeGathered(item.id, f)}>
+    <Counter value={item.gathered} label={`Собрано: ${item.resource}`} compact={!full} change={f => change(f)}>
       {full ? (
         <>
           <span className="of">/ {item.needed}</span>
           {!item.done && <button type="button" className="btn ghost sm" onClick={() => add(STACK)}>+1 стак</button>}
           {!item.done && item.gathered < item.needed && (
-            <button type="button" className="btn ghost sm" onClick={() => changeGathered(item.id, (_, i) => i.needed)}>Всё собрал</button>
+            <button type="button" className="btn ghost sm" onClick={() => change((_, i) => i.needed)}>Всё собрал</button>
           )}
         </>
       ) : (

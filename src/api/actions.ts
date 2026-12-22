@@ -1,5 +1,5 @@
 import { canonical } from '../lib/resources';
-import { tempId } from '../lib/game';
+import { mergeShares, spread, tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
 import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
@@ -147,6 +147,17 @@ export function changeGathered(id: string, f: (current: number, item: Item) => n
   if (!it) return;
   const gathered = Math.max(0, Math.round(f(it.gathered, it)));
   draft(`/api/items/${enc(id)}/progress`, { gathered }, s => mapItem(s, id, i => ({ ...i, gathered })));
+}
+
+/** Several shares shown as one task: change the total, then spread it back over them. */
+export function changeGatheredTogether(ids: string[], f: (current: number, merged: Item) => number) {
+  const all = shown()?.items ?? [];
+  const shares = ids.flatMap(id => all.filter(i => i.id === id));
+  if (!shares.length) return;
+  const merged = mergeShares(shares);
+  spread(Math.max(0, Math.round(f(merged.gathered, merged))), shares).forEach((v, k) => {
+    if (v !== shares[k].gathered) changeGathered(shares[k].id, () => v);
+  });
 }
 
 /** The same for crafted things; never more than needed. */
