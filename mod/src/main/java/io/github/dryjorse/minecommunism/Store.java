@@ -117,7 +117,9 @@ public final class Store {
             busy = false;
             if (e == null) { enter(s); return; }
             Api.Failure f = Api.failure(e);
-            message = f.getMessage();
+            // a site from before the mod knows nothing about this address
+            boolean old = !asked && f.need == null && (f.status == 401 || f.status == 404);
+            message = old ? "Сайт ещё не обновлён. Админу нужно нажать Manual Deploy в Render." : f.getMessage();
             Phase next = switch (f.need == null ? "" : f.need) {
                 case "new" -> Phase.NEW;
                 case "invite" -> Phase.INVITE;

@@ -313,7 +313,7 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .colony-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .colony-tools { display: flex; gap: 4px; align-items: center; }
 .colony-tools select { min-height: 28px; padding: 1px 4px; font-size: 13px; max-width: 110px; }
-.colony-foot { flex-wrap: wrap; display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--soft); }
+.colony-foot { flex-wrap: wrap; gap: 8px; display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--soft); }
 .colony-foot input[type=color], .colony-new input[type=color] { width: 44px; min-height: 36px; padding: 2px; flex: none; }
 .chip-select { min-height: 24px; padding: 0 2px; font-size: 13px; margin-left: 4px; }
 @media (max-width: 640px) {

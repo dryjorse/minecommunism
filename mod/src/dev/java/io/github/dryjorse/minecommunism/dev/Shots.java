@@ -6,6 +6,14 @@ import io.github.dryjorse.minecommunism.Store;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -17,7 +25,8 @@ import java.util.List;
 
 /**
  * Not part of the mod's jar. With -Pshots=script.txt the game opens the window, follows the script and quits.
- * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | scroll N | build ID | my | close | open | theme
+ * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | scroll N | build ID | my | close | open
+ * world (creates and enters a flat world) | press CODE (through the game's own keyboard handler)
  */
 @Mod.EventBusSubscriber(modid = MineCommunism.ID, value = Dist.CLIENT)
 public final class Shots {
@@ -42,7 +51,7 @@ public final class Shots {
         String[] p = line.split(" ", 2);
         String a = p.length > 1 ? p[1] : "";
         wait = 4;
-        MineCommunism.LOG.info("[shots] {} | phase {} {}", line, Store.get().phase(), Store.get().message());
+        MineCommunism.LOG.info("[shots] {} | screen {} | phase {} {}", line, mc.screen == null ? "none" : mc.screen.getClass().getSimpleName(), Store.get().phase(), Store.get().message());
         switch (p[0]) {
             case "wait" -> wait = Integer.parseInt(a);
             case "shot" -> Screenshot.grab(mc.gameDirectory, a + ".png", mc.getMainRenderTarget(), c -> {});
@@ -54,6 +63,16 @@ public final class Shots {
             case "my" -> screen.show(null, 0);
             case "close" -> mc.setScreen(new TitleScreen());
             case "open" -> open(mc);
+            case "world" -> {
+                mc.createWorldOpenFlows().createFreshLevel("shots-" + System.currentTimeMillis(),
+                        new LevelSettings("shots", GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT),
+                        new WorldOptions(1, false, false), r -> r.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions());
+                wait = 100;
+            }
+            case "press" -> {
+                mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 1, 0);
+                mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 0, 0);
+            }
             default -> { }
         }
     }
