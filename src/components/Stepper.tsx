@@ -1,34 +1,47 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { changeGathered } from '../api/actions';
 import type { Item } from '../api/types';
 import { STACK, clampInt } from '../lib/game';
 
-/**
- * − [count] + : every change shows at once, one request goes out after a short pause.
- * `full` adds «+1 стак» and «Всё собрал»; the compact form (table rows) has a small «+ст».
- */
-export function GatheredStepper({ item, full = false }: { item: Item; full?: boolean }) {
+/** − [count] + ; `change` gets a function of the count on screen, so fast clicks add up. */
+export function Counter({ value, max, label, change, compact = false, children }: {
+  value: number;
+  max?: number;
+  label: string;
+  change: (f: (current: number) => number) => void;
+  compact?: boolean;
+  children?: ReactNode;
+}) {
   const [text, setText] = useState<string | null>(null); // while typing
-  const add = (d: number) => changeGathered(item.id, g => g + d);
   const commitText = () => {
-    if (text !== null && clampInt(text) !== item.gathered) changeGathered(item.id, () => clampInt(text));
+    if (text !== null && clampInt(text) !== value) change(() => clampInt(text));
     setText(null);
   };
   return (
-    <div className={full ? 'stepper' : 'stepper compact'}>
-      <button type="button" className="step" aria-label="Минус один" onClick={() => add(-1)} disabled={item.gathered <= 0}>−</button>
+    <div className={compact ? 'stepper compact' : 'stepper'}>
+      <button type="button" className="step" aria-label="Минус один" onClick={() => change(v => v - 1)} disabled={value <= 0}>−</button>
       <input
         type="number"
         min={0}
         inputMode="numeric"
-        aria-label={`Собрано: ${item.resource}`}
-        value={text ?? item.gathered}
+        aria-label={label}
+        value={text ?? value}
         onChange={e => setText(e.target.value)}
         onFocus={e => e.target.select()}
         onBlur={commitText}
         onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
-      <button type="button" className="step" aria-label="Плюс один" onClick={() => add(1)}>+</button>
+      <button type="button" className="step" aria-label="Плюс один" onClick={() => change(v => v + 1)} disabled={max !== undefined && value >= max}>+</button>
+      {children}
+    </div>
+  );
+}
+
+/** `full` adds «+1 стак» and «Всё собрал»; the compact form (table rows) has a small «+ст». */
+export function GatheredStepper({ item, full = false }: { item: Item; full?: boolean }) {
+  const add = (d: number) => changeGathered(item.id, g => g + d);
+  return (
+    <Counter value={item.gathered} label={`Собрано: ${item.resource}`} compact={!full} change={f => changeGathered(item.id, f)}>
       {full ? (
         <>
           <span className="of">/ {item.needed}</span>
@@ -40,6 +53,6 @@ export function GatheredStepper({ item, full = false }: { item: Item; full?: boo
       ) : (
         <button type="button" className="step wide" title="Плюс стак (64)" aria-label="Плюс стак" onClick={() => add(STACK)}>+ст</button>
       )}
-    </div>
+    </Counter>
   );
 }

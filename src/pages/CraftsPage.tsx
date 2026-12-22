@@ -3,7 +3,8 @@ import { deleteRecipe, perform, saveRecipe } from '../api/actions';
 import type { Recipe } from '../api/types';
 import { useData } from '../api/useData';
 import { RecipeForm } from '../components/RecipeForm';
-import { BlockIcon, ConfirmButton, Empty } from '../components/ui';
+import { ItemIcon } from '../components/ItemIcon';
+import { ConfirmButton, Empty } from '../components/ui';
 import { byName } from '../lib/game';
 import { nameKey } from '../lib/resources';
 
@@ -33,7 +34,7 @@ export function CraftsPage() {
               <li key={r.id}>
                 {editing === r.id ? <RecipeForm recipe={r} onSave={x => save(x, r.id)} onClose={() => setEditing('')} /> : (
                   <>
-                    <BlockIcon name={r.name} small />
+                    <ItemIcon name={r.name} size="sm" />
                     <span className="recipe-text"><b>{r.name}</b> × {r.out} <span className="muted">← {r.from.map(f => `${f.name} ${f.qty}`).join(' + ')}</span></span>
                     {d.isAdmin && (
                       <span className="recipe-tools">

@@ -5,7 +5,7 @@ import { clampInt, stacks } from '../lib/game';
 import { importPrompt, parseList } from '../lib/importList';
 import { knownNames, nameKey } from '../lib/resources';
 import { toast } from '../lib/toast';
-import { BlockIcon } from './ui';
+import { ItemIcon } from './ItemIcon';
 
 type Mode = 'add' | 'replace';
 interface Row { key: number; name: string; qty: string; unsure: boolean }
@@ -102,7 +102,7 @@ export function ImportList({ have, submitLabel, blocked = '', onBuildName, onSub
           const qty = clampInt(r.qty), old = have.get(nameKey(r.name));
           return (
             <li key={r.key} className={r.unsure || !qty ? 'unsure' : ''}>
-              <BlockIcon name={r.name} small />
+              <ItemIcon name={r.name} size="sm" />
               <input list="import-names" aria-label="Название" maxLength={60} value={r.name} onChange={e => set(r.key, { name: e.target.value })} />
               <input type="number" min={1} aria-label={`Количество: ${r.name}`} value={r.qty} onChange={e => set(r.key, { qty: e.target.value })} />
               <button type="button" className="ic sm" aria-label={`Убрать: ${r.name}`} onClick={() => setRows(rows.filter(x => x !== r))}>✕</button>

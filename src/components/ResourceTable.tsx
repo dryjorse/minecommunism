@@ -7,7 +7,8 @@ import { nameKey, playerColor } from '../lib/resources';
 import { PlayerOptions } from './Members';
 import { RecipeForm } from './RecipeForm';
 import { GatheredStepper } from './Stepper';
-import { Avatar, BlockIcon, ConfirmButton, InlineEdit } from './ui';
+import { ItemIcon } from './ItemIcon';
+import { Avatar, ConfirmButton, InlineEdit } from './ui';
 
 /** All shares (items) of one resource type inside a build: «Булыжник» split between three players is one group. */
 interface Group {
@@ -208,14 +209,14 @@ function GroupRows({ g, d, open, onToggle }: { g: Group; d: Data; open: boolean;
   const rename = (v: string) => void perform(Promise.all(g.items.map(i => editItem(i.id, { resource: v }))));
   // a click anywhere on the row toggles it, except on its own controls
   const rowClick = (e: MouseEvent) => {
-    if (!(e.target as HTMLElement).closest('button, input, select, a, label')) onToggle();
+    if (!(e.target as HTMLElement).closest('button, input, select, a, label, dialog')) onToggle();
   };
   return (
     <>
       <div className={`rt-row group${open ? ' open' : ''}${g.done ? ' done' : ''}`} onClick={rowClick}>
         <div className="c-name">
           <button type="button" className="caret" aria-expanded={open} aria-label={open ? `Свернуть: ${g.name}` : `Доли: ${g.name}`} onClick={onToggle}>▸</button>
-          <BlockIcon name={g.name} small />
+          <ItemIcon name={g.name} size="sm" />
           <InlineEdit className="g-name" label="название ресурса" value={g.name} canEdit={admin} maxLength={60} onSave={rename} display={<b className="g-name" title={g.name}>{g.name}</b>} />
           {g.items.length > 1 && <span className="parts" title="На сколько долей разделено">×{g.items.length}</span>}
         </div>

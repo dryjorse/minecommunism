@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { playerColor, resourceColor } from '../lib/resources';
+import { useAppState } from '../api/store';
+import { nameKey, playerColor, resourceColor } from '../lib/resources';
 import { dismissToast, useToasts } from '../lib/toast';
 
-export function BlockIcon({ name, small }: { name: string; small?: boolean }) {
-  return <span className={small ? 'blk sm' : 'blk'} style={{ '--c': resourceColor(name) } as CSSProperties} aria-hidden="true" />;
+export type IconSize = 'sm' | 'md' | 'lg';
+
+/** The thing's picture, or a coloured block while it has none. */
+export function BlockIcon({ name, size = 'md' }: { name: string; size?: IconSize }) {
+  const hash = useAppState().data?.icons[nameKey(name)];
+  if (hash) return <img className={`blk pic ${size}`} src={`/api/icons/${hash}`} alt="" />;
+  return <span className={`blk ${size}`} style={{ '--c': resourceColor(name) } as CSSProperties} aria-hidden="true" />;
 }
 
 export function Avatar({ name, big }: { name: string; big?: boolean }) {

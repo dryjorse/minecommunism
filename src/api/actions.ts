@@ -3,7 +3,7 @@ import { tempId } from '../lib/game';
 import { toast } from '../lib/toast';
 import { request } from './http';
 import { acceptServer, addPending, dropPending, onActionError, queryClient, replacePending, runAction, STATE_KEY, type Op } from './store';
-import type { ActionResult, Amount, AppState, Build, Item, Colony, Recipe } from './types';
+import type { ActionResult, Amount, AppState, Build, Goal, Item, Colony, Recipe } from './types';
 
 const enc = encodeURIComponent;
 const post = (url: string, body?: unknown) => () => request<ActionResult>('POST', url, body);
@@ -121,38 +121,50 @@ export const setDone = (id: string, done: boolean) =>
   );
 
 /*
- * Gathered count: every click shows at once (a pending op), but only one request goes out,
+ * Counts (gathered, crafted): every click shows at once (a pending op), but only one request goes out,
  * half a second after the last change. Unsent counts are flushed when the page is hidden.
  */
-interface Draft { op: number; timer: ReturnType<typeof setTimeout>; value: number }
+interface Draft { op: number; timer: ReturnType<typeof setTimeout>; url: string; body: unknown }
 const drafts = new Map<string, Draft>();
 const DRAFT_DELAY = 500;
 
-export function draftGathered(id: string, value: number) {
-  const op: Op = s => mapItem(s, id, i => ({ ...i, gathered: value }));
-  const d = drafts.get(id);
+function draft(url: string, body: unknown, op: Op) {
+  const d = drafts.get(url);
+  const timer = setTimeout(() => void commitDraft(url), DRAFT_DELAY);
   if (d) {
     clearTimeout(d.timer);
     replacePending(d.op, op);
-    d.value = value;
-    d.timer = setTimeout(() => void commitDraft(id), DRAFT_DELAY);
-  } else {
-    drafts.set(id, { op: addPending(op), value, timer: setTimeout(() => void commitDraft(id), DRAFT_DELAY) });
-  }
+    d.body = body;
+    d.timer = timer;
+  } else drafts.set(url, { op: addPending(op), timer, url, body });
 }
+
+const shown = () => queryClient.getQueryData<AppState>(STATE_KEY);
 
 /** Change the gathered count from what is on screen right now (so fast clicks never use a stale value). */
 export function changeGathered(id: string, f: (current: number, item: Item) => number) {
-  const it = queryClient.getQueryData<AppState>(STATE_KEY)?.items.find(i => i.id === id);
-  if (it) draftGathered(id, Math.max(0, Math.round(f(it.gathered, it))));
+  const it = shown()?.items.find(i => i.id === id);
+  if (!it) return;
+  const gathered = Math.max(0, Math.round(f(it.gathered, it)));
+  draft(`/api/items/${enc(id)}/progress`, { gathered }, s => mapItem(s, id, i => ({ ...i, gathered })));
 }
 
-async function commitDraft(id: string) {
-  const d = drafts.get(id);
+/** The same for crafted things; never more than needed. */
+export function changeMade(buildId: string, goalId: string, f: (current: number, goal: Goal) => number) {
+  const g = shown()?.builds.find(b => b.id === buildId)?.goals.find(x => x.id === goalId);
+  if (!g) return;
+  const made = Math.min(g.qty, Math.max(0, Math.round(f(g.made, g))));
+  draft(`/api/builds/${enc(buildId)}/goals/${enc(goalId)}/made`, { made }, s =>
+    mapBuild(s, buildId, b => ({ ...b, goals: b.goals.map(x => (x.id === goalId ? { ...x, made } : x)) })),
+  );
+}
+
+async function commitDraft(url: string) {
+  const d = drafts.get(url);
   if (!d) return;
-  drafts.delete(id);
+  drafts.delete(url);
   try {
-    const s = await request<ActionResult>('PATCH', `/api/items/${enc(id)}/progress`, { gathered: d.value });
+    const s = await request<ActionResult>('PATCH', url, d.body);
     dropPending(d.op);
     acceptServer(s);
   } catch (e) {
@@ -164,13 +176,16 @@ async function commitDraft(id: string) {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    for (const [id, d] of drafts) {
+    for (const d of drafts.values()) {
       clearTimeout(d.timer);
-      void request('PATCH', `/api/items/${enc(id)}/progress`, { gathered: d.value }, { keepalive: true }).catch(() => {});
+      void request('PATCH', d.url, d.body, { keepalive: true }).catch(() => {});
     }
     drafts.clear();
   });
 }
+
+// ---------- icons (admin): one picture per thing, the same everywhere; '' removes it
+export const saveIcon = (name: string, png: string) => runAction(post('/api/icons', { name, png }));
 
 // ---------- players (admin)
 export const deletePlayer = (id: string) =>

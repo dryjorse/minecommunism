@@ -3,7 +3,8 @@ import type { Item } from '../api/types';
 import { useData } from '../api/useData';
 import { isTemp, stacks, statusOf } from '../lib/game';
 import { GatheredStepper } from './Stepper';
-import { BlockIcon, Tag } from './ui';
+import { ItemIcon } from './ItemIcon';
+import { Tag } from './ui';
 
 /** One of my tasks on the «Мои задания» page. */
 export function ItemRow({ item }: { item: Item }) {
@@ -13,7 +14,7 @@ export function ItemRow({ item }: { item: Item }) {
   const status = statusOf(item, !!data.ownerOf(item));
   return (
     <li className={`item${item.done ? ' done' : ''}`}>
-      <BlockIcon name={item.resource} />
+      <ItemIcon name={item.resource} />
       <div className="nm">
         <b>{item.resource}</b>
         <small>{data.buildById.get(item.buildId)?.name} · нужно {stacks(item.needed)}</small>

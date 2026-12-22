@@ -11,6 +11,8 @@ export interface Data extends AppState {
   myColony: Colony | undefined;
   /** the admin, or the owner of the build's colony; the server checks the same */
   canManage: (buildId: string) => boolean;
+  /** may the viewer mark crafted things: who manages the build, and its members */
+  canMark: (b: Build) => boolean;
   /** may this player hold shares of the build */
   eligible: (b: Build, playerId: string) => boolean;
   /** the item's player id, '' if free or the player was removed */
@@ -39,6 +41,7 @@ export function useData() {
       colonyById,
       myColony,
       canManage,
+      canMark: b => !!s.me && (canManage(b.id) || b.members.includes(s.me.id)),
       eligible: (b, pid) => !b.colonyId || !!colonyById.get(b.colonyId)?.members.includes(pid),
       ownerOf,
       canProgress: i => !!s.me && !!ownerOf(i) && (canManage(i.buildId) || ownerOf(i) === s.me.id),

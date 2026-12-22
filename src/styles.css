@@ -120,6 +120,10 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .pct.sm { font-size: 22px; }
 .blk { flex: none; width: 32px; height: 32px; background: conic-gradient(#0000001c 25%, #ffffff1c 0 50%, #0000001c 0 75%, #ffffff1c 0) 0 0 / 10px 10px, var(--c); border: 2px solid #0009; box-shadow: inset 3px 3px 0 #ffffff55, inset -3px -3px 0 #0000004d; }
 .blk.sm { width: 20px; height: 20px; }
+.blk.lg { width: 52px; height: 52px; background-size: 16px 16px, auto; }
+.blk.pic { background: none; border: 0; box-shadow: none; object-fit: contain; }
+.blk.pic.sm { width: 26px; height: 26px; }
+.blk.pic.md { width: 36px; height: 36px; }
 .head { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; background: var(--c); color: #fff; border: 2px solid #0009; font: 700 15px var(--pixel); text-shadow: 1px 1px 0 #0007; }
 .head.big { width: 56px; height: 56px; font-size: 30px; }
 .tag { font-size: 13px; font-weight: 700; padding: 3px 8px; border: 2px solid currentColor; white-space: nowrap; }
@@ -318,9 +322,35 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 }
 
 /* ---------- crafting */
-.goals { margin: 12px 0; padding: 10px 12px; border: 2px dashed var(--soft); }
-.goals h3 { margin: 0 0 8px; }
-.goal-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.goals { margin: 14px 0; padding: 12px; border: 3px solid var(--gold); background: light-dark(#fffaea, #25231a); }
+.goals-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 10px; }
+.goals-head h3 { margin: 0; font-size: 24px; }
+.goal-list { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 0; padding: 0; }
+.goal { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 2px solid var(--soft); background: var(--card); }
+.goal.done { border-color: var(--ok); background: light-dark(#eef7e8, #1d2a19); }
+.goal-top { display: flex; align-items: flex-start; gap: 10px; }
+.goal-name { flex: 1; min-width: 0; }
+.goal-name b { display: block; font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
+.goal-qty { font-size: 16px; white-space: nowrap; }
+.goal-bar { height: 8px; background: #00000026; border: 1px solid var(--line); }
+.goal-bar i { display: block; height: 100%; background: var(--grass); transition: width .2s; }
+.goal-from { margin: 0; overflow-wrap: anywhere; }
+.goal-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.goal-ok { color: var(--ok); font-weight: 700; }
+.goal .stepper.compact .step { width: 36px; height: 36px; font-size: 20px; }
+.goal .stepper.compact input { height: 36px; }
+.raw-title { margin: 18px 0 0; font-size: 20px; }
+
+/* ---------- pictures of things */
+.pic-btn { position: relative; flex: none; display: inline-flex; padding: 0; border: 0; background: none; cursor: pointer; }
+.pic-btn:hover { filter: brightness(1.15); }
+.pic-btn.none::after { content: '+'; position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; font: 700 13px/13px Rubik, system-ui, sans-serif; text-align: center; color: #1c1e1b; background: var(--gold); }
+.pic-dialog { width: min(440px, calc(100vw - 32px)); margin: auto; padding: 0; color: var(--ink); }
+.pic-dialog::backdrop { background: #000a; }
+.pic-body { padding: 18px; }
+.pic-head { display: flex; align-items: center; gap: 12px; }
+.pic-head h2 { min-width: 0; overflow-wrap: anywhere; }
+kbd { padding: 0 6px; font: inherit; font-size: 14px; border: 2px solid var(--soft); background: var(--field); }
 .goals details { margin-top: 10px; font-size: 14px; }
 .goals summary { cursor: pointer; overflow-wrap: anywhere; }
 .steps { margin: 8px 0 0; padding-left: 24px; }
@@ -369,3 +399,4 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
   .import ol { padding-left: 18px; }
   .rt-craft { padding-left: 10px; }
 }
+.pic-btn.none:has(.sm)::after { right: -4px; bottom: -4px; width: 10px; height: 10px; font-size: 10px; line-height: 10px; }

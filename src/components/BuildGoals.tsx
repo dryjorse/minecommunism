@@ -1,24 +1,65 @@
-import { editGoal, deleteGoal, perform, recalcBuild } from '../api/actions';
-import type { Build } from '../api/types';
-import { clampInt, stacks } from '../lib/game';
-import { BlockIcon, ConfirmButton, InlineEdit } from './ui';
+import { changeMade, deleteGoal, editGoal, perform, recalcBuild } from '../api/actions';
+import type { Build, Goal } from '../api/types';
+import { useData, type Data } from '../api/useData';
+import { STACK, clampInt, stacks } from '../lib/game';
+import { nameKey } from '../lib/resources';
+import { ItemIcon } from './ItemIcon';
+import { Counter } from './Stepper';
+import { ConfirmButton, InlineEdit } from './ui';
 
-/** What the build needs crafted, and how it breaks down to raw resources. The raw ones are shares in the table below. */
+const isMade = (g: Goal) => g.made >= g.qty;
+
+function GoalCard({ goal: g, build, manage, d }: { goal: Goal; build: Build; manage: boolean; d: Data }) {
+  const made = Math.min(g.made, g.qty), done = isMade(g);
+  const recipe = d.recipes.find(r => nameKey(r.name) === nameKey(g.name));
+  const crafts = recipe ? Math.ceil(g.qty / recipe.out) : 0;
+  const change = (f: (v: number, g: Goal) => number) => changeMade(build.id, g.id, f);
+  return (
+    <li className={`goal${done ? ' done' : ''}`}>
+      <div className="goal-top">
+        <ItemIcon name={g.name} size="lg" />
+        <div className="goal-name">
+          <b>{g.name}</b>
+          <span className="goal-qty">
+            <span>{made} / </span>
+            <InlineEdit label={`сколько: ${g.name}, шт.`} type="number" value={String(g.qty)} canEdit={manage} onSave={v => void perform(editGoal(build.id, g.id, clampInt(v)))} display={<span>{g.qty}</span>} />
+            <span> шт.</span>
+            {g.qty >= STACK && <span className="muted small"> ({stacks(g.qty)})</span>}
+          </span>
+        </div>
+        {manage && <ConfirmButton className="chip-x" title={`Убрать ${g.name}`} confirmText="Убрать?" onConfirm={() => void perform(deleteGoal(build.id, g.id))}>×</ConfirmButton>}
+      </div>
+      <div className="goal-bar" aria-hidden="true"><i style={{ width: `${(made / g.qty) * 100}%` }} /></div>
+      {recipe && <p className="muted small goal-from">Из: {recipe.from.map(f => `${f.name} ${f.qty * crafts}`).join(', ')}</p>}
+      {d.canMark(build) ? (
+        <div className="goal-act">
+          <Counter compact value={made} max={g.qty} label={`Скрафчено: ${g.name}`} change={change} />
+          {done
+            ? <span className="goal-ok">✔ Готово</span>
+            : <button type="button" className="btn go sm" onClick={() => change((_, x) => x.qty)}>Готово</button>}
+        </div>
+      ) : done && <span className="goal-ok">✔ Готово</span>}
+    </li>
+  );
+}
+
+/** The things the build is about: big cards with crafted counts. Raw resources for them are shares in the table below. */
 export function BuildGoals({ build, manage }: { build: Build; manage: boolean }) {
-  const { steps, roots, stale } = build.craft;
-  if (!build.goals.length && !stale) return null;
+  const { data: d } = useData();
+  const { steps, stale } = build.craft;
+  if (!d || (!build.goals.length && !stale)) return null;
+  const goals = [...build.goals].sort((a, b) => Number(isMade(a)) - Number(isMade(b)));
+  const ready = goals.filter(isMade).length;
   return (
     <section className="goals">
-      <h3>Что скрафтить</h3>
+      {goals.length > 0 && (
+        <div className="goals-head">
+          <h3>Нужно скрафтить</h3>
+          <span className={ready === goals.length ? 'goal-ok' : ''}>готово {ready} из {goals.length}</span>
+        </div>
+      )}
       <ul className="goal-list">
-        {build.goals.map(g => (
-          <li key={g.id} className="chip">
-            <BlockIcon name={g.name} small />
-            {g.name}
-            <InlineEdit label={`сколько: ${g.name}, шт.`} type="number" value={String(g.qty)} canEdit={manage} onSave={v => void perform(editGoal(build.id, g.id, clampInt(v)))} display={<b>{stacks(g.qty)}</b>} />
-            {manage && <ConfirmButton className="chip-x" title={`Убрать ${g.name}`} confirmText="Убрать?" onConfirm={() => void perform(deleteGoal(build.id, g.id))}>×</ConfirmButton>}
-          </li>
-        ))}
+        {goals.map(g => <GoalCard key={g.id} goal={g} build={build} manage={manage} d={d} />)}
       </ul>
       {stale && (
         <p className="stale">
@@ -28,7 +69,7 @@ export function BuildGoals({ build, manage }: { build: Build; manage: boolean })
       )}
       {steps.length > 0 && (
         <details>
-          <summary>Как крафтить: {roots.map(r => `${r.name} ${stacks(r.qty)}`).join(', ')}</summary>
+          <summary>Весь крафт по шагам</summary>
           <ol className="steps">
             {[...steps].reverse().map(s => (
               <li key={s.name}>

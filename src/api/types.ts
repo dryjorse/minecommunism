@@ -13,7 +13,11 @@ export interface Build {
 }
 
 export interface Amount { name: string; qty: number }
-export interface Goal extends Amount { id: string }
+export interface Goal extends Amount {
+  id: string;
+  /** how many are already crafted */
+  made: number;
+}
 
 /** goals broken down by the current recipes */
 export interface Craft {
@@ -80,6 +84,8 @@ export interface AppState {
   items: Item[];
   colonies: Colony[];
   recipes: Recipe[];
+  /** nameKey of a thing → hash of its picture, served at /api/icons/<hash> */
+  icons: Record<string, string>;
   players: Player[];
 }
 

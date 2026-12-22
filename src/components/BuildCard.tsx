@@ -7,6 +7,7 @@ import { clampInt, isTemp, pct, progressOf } from '../lib/game';
 import { knownNames, nameKey } from '../lib/resources';
 import { BuildGoals } from './BuildGoals';
 import { ImportList } from './ImportList';
+import { PictureButton } from './ItemIcon';
 import { ResourceTable, resourceSummary } from './ResourceTable';
 import { Members, PlayerOptions } from './Members';
 import { ConfirmButton, InlineEdit, ProgressBar } from './ui';
@@ -41,6 +42,7 @@ function AddResourceForm({ buildId }: { buildId: string }) {
         <option value="">— никто —</option>
         <PlayerOptions buildId={buildId} />
       </select>
+      {d?.isAdmin && <PictureButton name={resource} />}
       <button className="btn go">Добавить</button>
       <datalist id="res-list">{names.map(n => <option key={n} value={n} />)}</datalist>
       {recipe && <span className="muted small addres-hint">Есть рецепт: в таблицу попадёт сырьё, а не сама вещь.</span>}
@@ -107,8 +109,9 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         {resourceSummary(items)}{free > 0 && <> · свободных долей {free}</>}
         {admin && linked && <> · <Link to={`/builds/${build.id}`}>открыть</Link></>}
       </p>
-      {!temp && <Members build={build} />}
       {!temp && <BuildGoals build={build} manage={admin} />}
+      {!temp && <Members build={build} />}
+      {build.goals.length > 0 && items.length > 0 && <h3 className="raw-title">Сырьё для добычи</h3>}
       {items.length ? (
         <ResourceTable items={items} />
       ) : (

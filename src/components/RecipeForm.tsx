@@ -3,6 +3,7 @@ import type { Recipe } from '../api/types';
 import { useData } from '../api/useData';
 import { clampInt } from '../lib/game';
 import { knownNames } from '../lib/resources';
+import { PictureButton } from './ItemIcon';
 
 /** `fixedName`: the thing is given, only its ingredients are asked. `onSave` resolves to something truthy when saved. */
 export function RecipeForm({ recipe, fixedName, onSave, onClose }: {
@@ -36,6 +37,7 @@ export function RecipeForm({ recipe, fixedName, onSave, onClose }: {
         <input type="number" min={1} max={6400} required aria-label="Сколько выходит за один крафт" title="Сколько выходит за один крафт" value={out} onChange={e => setOut(e.target.value)} />
         <span className="muted">шт. из:</span>
       </div>
+      {d?.isAdmin && <PictureButton name={name} />}
       {from.map((f, k) => (
         <div key={k} className="recipe-line">
           <input list={listId} placeholder="Ингредиент, напр. Дубовые доски" aria-label={`Ингредиент ${k + 1}`} required maxLength={60} value={f.name} onChange={e => set(k, { name: e.target.value })} />

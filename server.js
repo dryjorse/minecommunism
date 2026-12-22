@@ -24,7 +24,7 @@ const SESSION_DAYS = 60;
 
 // ---------- storage
 // State is small and kept in memory; every change is persisted (one JSONB row, or an atomically written file).
-let D = { v: 1, users: [], sessions: {}, builds: [], items: [], colonies: [] };
+let D = { v: 1, users: [], sessions: {}, builds: [], items: [], colonies: [], icons: {} };
 let pool = null, writing = null, dirty = false;
 
 async function load() {
@@ -33,6 +33,7 @@ async function load() {
     const local = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
     pool = new Pool({ connectionString: DATABASE_URL, ssl: local ? false : { rejectUnauthorized: true }, max: 3 });
     await pool.query('CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+    await pool.query('CREATE TABLE IF NOT EXISTS app_icons (hash text PRIMARY KEY, png bytea NOT NULL)');
     const r = await pool.query('SELECT data FROM app_state WHERE id = 1');
     if (r.rows[0]) D = { ...D, ...r.rows[0].data };
     console.log('Хранилище: Postgres');
@@ -72,6 +73,41 @@ async function flush() {
 }
 // replies wait until the change is stored, so a confirmed action is never lost
 const stored = () => writing || Promise.resolve();
+
+// ---------- icons: small PNGs kept apart from the state, named by their hash; D.icons maps resKey(name) → hash
+const ICON_DIR = path.join(DATA_DIR, 'icons');
+const ICON_MAX = 40000, ICONS_MAX = 2000, HASH_RE = /^[0-9a-f]{32}$/;
+const iconCache = new Map();
+async function readIcon(hash) {
+  if (iconCache.has(hash)) return iconCache.get(hash);
+  let png = null;
+  if (pool) png = (await pool.query('SELECT png FROM app_icons WHERE hash = $1', [hash])).rows[0]?.png || null;
+  else try { png = await fs.promises.readFile(path.join(ICON_DIR, hash + '.png')); } catch { /* no such icon */ }
+  if (png) iconCache.set(hash, png);
+  return png;
+}
+async function writeIcon(png) {
+  const hash = crypto.createHash('sha256').update(png).digest('hex').slice(0, 32);
+  if (pool) await pool.query('INSERT INTO app_icons (hash, png) VALUES ($1, $2) ON CONFLICT (hash) DO NOTHING', [hash, png]);
+  else { await fs.promises.mkdir(ICON_DIR, { recursive: true }); await fs.promises.writeFile(path.join(ICON_DIR, hash + '.png'), png); }
+  iconCache.set(hash, png);
+  return hash;
+}
+/** Removes a picture nothing uses any more, once the new state is stored. */
+async function dropIcon(hash) {
+  await stored();
+  if (Object.values(D.icons).includes(hash)) return;
+  iconCache.delete(hash);
+  try {
+    if (pool) await pool.query('DELETE FROM app_icons WHERE hash = $1', [hash]);
+    else await fs.promises.unlink(path.join(ICON_DIR, hash + '.png'));
+  } catch (e) { console.error('Не удалось удалить картинку:', e.message); }
+}
+/** PNG up to 256×256, by its header */
+function isSmallPng(b) {
+  return b.length > 33 && b.length <= ICON_MAX && b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' && b.toString('latin1', 12, 16) === 'IHDR'
+    && [16, 20].every(o => { const n = b.readUInt32BE(o); return n >= 1 && n <= 256; });
+}
 
 // ---------- live updates (Server-Sent Events): tell every open page the new version
 const streams = new Set();
@@ -206,18 +242,26 @@ function publicState(u) {
 // Every endpoint that touches a build or a share must go through canSee / canManage.
 const inColony = (bl, pid) => !bl.colonyId || !!colony(bl.colonyId)?.members.includes(pid);
 const canSee = (u, bl) => !!u && !!bl && (!!u.admin || inColony(bl, u.id));
+/** who marks crafted things: whoever manages the build, and its members */
+const canMark = (u, bl) => canManage(u, bl) || (canSee(u, bl) && (bl.members || []).includes(u.id));
 const canManage = (u, bl) => !!u && !!bl && (!!u.admin || (!!bl.colonyId && colony(bl.colonyId)?.owner === u.id));
 /** may this player hold shares of the build */
 const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
 function visibleTo(u) {
-  const builds = D.builds.filter(bl => canSee(u, bl)), ids = new Set(builds.map(bl => bl.id));
-  return {
-    builds: builds.map(({ craftRoots, ...bl }) => {
-      const craft = breakdown(D.recipes, bl.goals);
-      return { ...bl, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
-    }),
-    items: D.items.filter(i => ids.has(i.buildId))
-  };
+  const seen = D.builds.filter(bl => canSee(u, bl)), ids = new Set(seen.map(bl => bl.id));
+  const builds = seen.map(({ craftRoots, ...bl }) => {
+    const craft = breakdown(D.recipes, bl.goals);
+    return { ...bl, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
+  });
+  const items = D.items.filter(i => ids.has(i.buildId));
+  let icons = D.icons;
+  if (!u?.admin) {
+    // an icon of a thing used only in another colony's build would give its name away
+    const names = [...RES.map(r => r[0]), ...D.recipes.flatMap(r => [r.name, ...r.from.map(f => f.name)]), ...builds.flatMap(bl => bl.goals.map(g => g.name)), ...items.map(i => i.resource)];
+    const known = new Set(names.map(resKey));
+    icons = Object.fromEntries(Object.entries(D.icons).filter(([k]) => known.has(k)));
+  }
+  return { builds, items, icons };
 }
 
 // ---------- things to craft: bl.goals are what the build needs, shares marked `craft` are the raw resources for them
@@ -283,10 +327,10 @@ function applyList(bl, list, mode) {
       if (own > x.qty) plain.push([k, x.name, x.qty]);
       const rest = Math.max(0, x.qty - own);
       if (g) g.qty = rest;
-      else if (rest && hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: rest });
+      else if (rest && hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: rest, made: 0 });
       else if (rest) plain.push([k, x.name, x.qty]);
     } else if (g) g.qty += x.qty;
-    else if (hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: x.qty });
+    else if (hasRecipe(k)) goals.push({ id: id(), name: canonRes(x.name), qty: x.qty, made: 0 });
     else plain.push([k, x.name, own + x.qty]);
   }
   const next = goals.filter(g => g.qty > 0);
@@ -303,7 +347,7 @@ function expandResource(bl, k) {
   const goals = bl.goals.map(g => ({ ...g }));
   if (missing) {
     const g = goals.find(y => resKey(y.name) === k);
-    if (g) g.qty += missing; else goals.push({ id: id(), name: canonRes(its[0].resource), qty: missing });
+    if (g) g.qty += missing; else goals.push({ id: id(), name: canonRes(its[0].resource), qty: missing, made: 0 });
   }
   const e = goalsError(goals); if (e) return e;
   for (const i of its) i.needed = Math.min(i.needed, i.gathered);
@@ -345,7 +389,7 @@ function migrateData() {
   if (!Array.isArray(D.colonies)) D.colonies = [];
   if (!Array.isArray(D.recipes)) D.recipes = START_RECIPES.map(r => ({ id: id(), ...structuredClone(r) }));
   for (const c of D.colonies) c.owner ??= '';
-  for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; }
+  for (const bl of D.builds) { bl.colonyId ??= ''; bl.goals ??= []; bl.craftRoots ??= '[]'; for (const g of bl.goals) g.made ??= 0; }
 }
 // builds made before member lists existed: every player except the admin, plus anyone who already has a share there
 function migrateMembers() {
@@ -474,7 +518,8 @@ function restore(bl, token) {
   // shares that still exist keep what players marked in the meantime
   const back = u.items.map(i => { const c = now.get(i.id); return c ? { ...i, gathered: c.gathered, done: c.done } : i; });
   D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
-  bl.members = u.members; bl.goals = u.goals; bl.craftRoots = u.craftRoots;
+  const made = new Map(bl.goals.map(g => [g.id, g.made]));
+  bl.members = u.members; bl.goals = u.goals.map(g => ({ ...g, made: made.get(g.id) ?? g.made })); bl.craftRoots = u.craftRoots;
   if (u.recipe) D.recipes = D.recipes.filter(r => r.id !== u.recipe);
   return null;
 }
@@ -488,6 +533,12 @@ async function api(req, res, url) {
   if (m === 'GET' && p[0] === 'state') {
     if (url.searchParams.get('v') === String(D.v)) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
     return send(res, 200, publicState(u));
+  }
+  if (m === 'GET' && p[0] === 'icons' && p[1]) {
+    const png = HASH_RE.test(p[1]) ? await readIcon(p[1]) : null;
+    if (!png) return err(res, 404, 'Картинка не найдена');
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable', ...SEC });
+    return res.end(png);
   }
   if (m === 'GET' && p[0] === 'events') return openStream(req, res);
 
@@ -574,6 +625,12 @@ async function api(req, res, url) {
   if (p[0] === 'builds' && p[1]) {
     const bl = build(p[1]);
     if (!canSee(u, bl)) return err(res, 404, 'Постройка не найдена');
+    if (m === 'PATCH' && p[2] === 'goals' && p[3] && p[4] === 'made') {
+      if (!canMark(u, bl)) return err(res, 403, 'Отмечать могут участники постройки');
+      const g = bl.goals.find(x => x.id === p[3]); if (!g) return err(res, 404, 'Вещь не найдена');
+      const made = int(b.made); if (made === null) return err(res, 400, 'Плохое число');
+      g.made = Math.min(made, g.qty); save(); return ok();
+    }
     if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
     if (m === 'PATCH' && !p[2]) {
       if ('colonyId' in b && (b.colonyId || '') !== bl.colonyId) {
@@ -610,7 +667,7 @@ async function api(req, res, url) {
         const same = g || bl.goals.find(x => resKey(x.name) === resKey(name));
         goals = same
           ? bl.goals.map(x => (x === same ? { ...x, qty: g ? qty : x.qty + qty } : x))
-          : [...bl.goals, { id: id(), name: canonRes(name), qty }];
+          : [...bl.goals, { id: id(), name: canonRes(name), qty, made: 0 }];
         const e = goalsError(goals); if (e) return err(res, 400, e);
       }
       if (goals) { bl.goals = goals; syncCraft(bl); save(); return ok(); }
@@ -689,6 +746,20 @@ async function api(req, res, url) {
   // --- admin only below
   if (!u.admin) return err(res, 403, 'Это может только админ');
 
+  if (m === 'POST' && p[0] === 'icons' && !p[1]) {
+    const name = str(b.name, 1, 60); if (!name) return err(res, 400, 'Сначала впишите название предмета');
+    const k = resKey(name), old = Object.hasOwn(D.icons, k) ? D.icons[k] : '';
+    if (b.png) {
+      const png = Buffer.from(String(b.png), 'base64');
+      if (!isSmallPng(png)) return err(res, 400, 'Картинка не подходит');
+      if (!old && Object.keys(D.icons).length >= ICONS_MAX) return err(res, 400, 'Слишком много картинок');
+      const hash = await writeIcon(png);
+      D.icons = { ...D.icons, [k]: hash };
+    } else { const { [k]: _, ...rest } = D.icons; D.icons = rest; }
+    save();
+    if (old && old !== D.icons[k]) void dropIcon(old);
+    return ok();
+  }
   if (p[0] === 'recipes') {
     const r = p[1] ? D.recipes.find(x => x.id === p[1]) : null;
     if (p[1] && !r) return err(res, 404, 'Рецепт не найден');
