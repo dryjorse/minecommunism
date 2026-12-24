@@ -235,8 +235,7 @@ function publicState(u) {
     me: u ? { id: u.id, name: u.name, admin: !!u.admin } : null,
     invite: !!INVITE,
     ...visibleTo(u),
-    colonies: D.colonies.map(({ link, ...c }) => (link ? { ...c, linked: true, ...rosterNotes(c, link) } : c)),
-    recipes: D.recipes,
+    colonies: D.colonies.map(({ link, skip, ...c }) => (link ? { ...c, linked: true, ...rosterNotes(c, link) } : c)),
     ...(u?.admin && { requests: D.requests }),
     players: D.users.map(x => ({ id: x.id, name: x.name, admin: !!x.admin, created: x.created, ...(u?.admin && { mc: x.mc || '', device: !!x.device }) }))
   };
@@ -256,30 +255,37 @@ const canManage = (u, bl) => !!u && !!bl && (!!u.admin || (!!bl.colonyId && colo
 const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
 function visibleTo(u) {
   const seen = D.builds.filter(bl => canSee(u, bl)), ids = new Set(seen.map(bl => bl.id));
-  const builds = seen.map(({ craftRoots, ...bl }) => {
+  const builds = seen.map(({ craftRoots, game, ...bl }) => {
     const craft = breakdown(D.recipes, demand(bl.goals));
-    const goals = bl.goals.map(g => (hasRecipe(resKey(g.name)) ? g : { ...g, made: Math.min(g.qty, gotOf(sharesOf(bl, resKey(g.name)))) }));
-    return { ...bl, goals, craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
+    const goals = bl.goals.map(g => {
+      if (!hasRecipe(resKey(g.name))) return { ...g, made: Math.min(g.qty, (g.have || 0) + gotOf(sharesOf(bl, resKey(g.name)))) };
+      return game ? { ...g, made: Math.min(g.qty, (g.have || 0) + (g.ready || 0)) } : g;
+    });
+    return { ...bl, goals, ...(game && { game: { progress: game.progress, t: game.t, end: game.end } }), craft: { ...craft, stale: rootsSig(craft.roots) !== craftRoots } };
   });
   const items = D.items.filter(i => ids.has(i.buildId));
-  let icons = D.icons, places = D.places;
+  let icons = D.icons, places = D.places, recipes = D.recipes;
   if (!u?.admin) {
+    // recipes the mod brought for another colony's secret build would give its things away
+    const used = reachable(D.recipes, builds.flatMap(bl => bl.goals.map(g => g.name)));
+    recipes = D.recipes.filter(r => !r.game || used.has(resKey(r.name)));
     // an icon of a thing used only in another colony's build would give its name away
-    const names = [...RES.map(r => r[0]), ...D.recipes.flatMap(r => [r.name, ...r.from.map(f => f.name)]), ...builds.flatMap(bl => bl.goals.map(g => g.name)), ...items.map(i => i.resource)];
+    const names = [...RES.map(r => r[0]), ...recipes.flatMap(r => [r.name, ...r.from.map(f => f.name)]), ...builds.flatMap(bl => bl.goals.map(g => g.name)), ...items.map(i => i.resource)];
     const known = new Set(names.map(resKey));
     icons = Object.fromEntries(Object.entries(D.icons).filter(([k]) => known.has(k)));
     places = Object.fromEntries(Object.entries(D.places).filter(([k]) => known.has(k)));
   }
-  return { builds, items, icons, places };
+  return { builds, items, icons, places, recipes };
 }
 
 // ---------- bl.goals are all the things the build needs; its shares (D.items) are the raw resources for them and always
 // add up to what the goals break down to. A goal without a recipe is its own raw resource: what is gathered of it counts
 // for the goal. `ready`: pieces of a goal gathered before it got a recipe, so nothing is broken down for them.
+// `have` (builds that follow a builder in the game): pieces already in the builder's hut, nothing is needed for them either.
 const rootsSig = roots => JSON.stringify(roots.map(r => [resKey(r.name), r.qty]).sort());
 const MAX_NEED = 1e7;
 const hasRecipe = k => D.recipes.some(r => resKey(r.name) === k);
-const demand = goals => goals.map(g => ({ name: g.name, qty: Math.max(0, g.qty - (g.ready || 0)) })).filter(g => g.qty > 0);
+const demand = goals => goals.map(g => ({ name: g.name, qty: Math.max(0, g.qty - (g.have || 0) - (g.ready || 0)) })).filter(g => g.qty > 0);
 function goalsError(goals) {
   return goals.some(g => g.qty > MAX_NEED) || breakdown(D.recipes, demand(goals)).roots.some(r => r.qty > MAX_NEED) ? 'Слишком большое количество' : null;
 }
@@ -309,14 +315,14 @@ function fitShares(bl, its, name, total) {
   const empty = new Set(its.filter(i => i.needed <= 0));
   if (empty.size) D.items = D.items.filter(i => !empty.has(i));
 }
-/** Bring the shares in line with the goals. */
-function syncCraft(bl) {
+/** Bring the shares in line with the goals. `heir`: the player who gets whatever is needed on top. */
+function syncCraft(bl, heir) {
   const before = D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i }));
   for (const g of bl.goals) {
     const k = resKey(g.name), its = hasRecipe(k) ? sharesOf(bl, k) : [];
     if (!its.length) continue;
     // it was raw before and has a recipe now: what is gathered counts as made
-    const got = Math.min(gotOf(its), Math.max(0, g.qty - (g.ready || 0)));
+    const got = Math.min(gotOf(its), Math.max(0, g.qty - (g.have || 0) - (g.ready || 0)));
     if (got) { g.ready = (g.ready || 0) + got; g.made = Math.min(g.qty, g.made + got); }
     D.items = D.items.filter(i => !its.includes(i));
   }
@@ -327,7 +333,7 @@ function syncCraft(bl) {
   const mine = D.items.filter(i => i.buildId === bl.id);
   for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))]))
     fitShares(bl, mine.filter(i => resKey(i.resource) === k), want.get(k)?.name, want.get(k)?.qty || 0);
-  passOn(bl, before, want);
+  if (heir) giveGrown(bl, before, want, heir); else passOn(bl, before, want);
   // the other way round: its recipe is gone, so what was made counts as gathered
   for (const g of lost) {
     for (const i of sharesOf(bl, resKey(g.name))) {
@@ -343,11 +349,14 @@ function syncCraft(bl) {
 function passOn(bl, before, want) {
   const who = new Set(before.filter(i => !want.has(resKey(i.resource)) && !i.done && i.gathered < i.needed).map(i => i.assignee));
   const [pid] = who;
-  if (who.size !== 1 || !pid) return;
+  if (who.size === 1 && pid) giveGrown(bl, before, want, pid);
+}
+function giveGrown(bl, before, want, pid) {
   for (const [k, r] of want) {
     const grown = r.qty - sumNeeded(before.filter(i => resKey(i.resource) === k));
     const free = grown > 0 && sharesOf(bl, k).find(i => !i.assignee && !i.done);
     if (!free) continue;
+    addMember(bl, pid);
     if (free.needed <= grown) free.assignee = pid;
     else { free.needed -= grown; free.gathered = Math.min(free.gathered, free.needed); D.items.push(newShare(bl, r.name, grown, pid)); }
   }
@@ -371,6 +380,119 @@ function setRecipes(next) {
   const undo = crypto.randomBytes(8).toString('hex');
   undos.set(undo, { t: Date.now(), recipes, parts });
   return { undo, recounted: hit.length };
+}
+/** Everything that goes into these things, themselves included. */
+function reachable(recipes, names) {
+  const by = new Map(recipes.map(r => [resKey(r.name), r])), seen = new Set(), todo = names.map(resKey);
+  while (todo.length) {
+    const k = todo.pop();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const f of by.get(k)?.from || []) todo.push(resKey(f.name));
+  }
+  return seen;
+}
+
+// ---------- builds that follow a builder of MineColonies. The mod of any player near the colony reports what each builder
+// still needs and has; nobody edits such a list by hand. bl.game: { key: the colony's, hut, order, at, level, type, progress, t, end }
+const GAME = 'Список этой постройки ведёт игра';
+const byGameList = bl => !!bl.game && !bl.game.end;
+const POS_RE = /^-?\d{1,8},-?\d{1,5},-?\d{1,8}$/;
+const GAME_RECIPES_MAX = 3000;
+function readBuilders(b) {
+  const bad = { error: 'Плохие данные строителей' };
+  const host = lc(b.server).replace(/:\d+$/, ''), dim = str(b.dim, 1, 80), num = int(b.id);
+  if (!host || !dim || num === null || !Array.isArray(b.orders) || !Array.isArray(b.huts) || b.orders.length > 500 || b.huts.length > 50) return bad;
+  const orders = new Set(b.orders.map(String)), huts = [], levels = b.levels && typeof b.levels === 'object' ? b.levels : {};
+  for (const h of b.huts) {
+    const order = int(h?.order), level = int(h?.level), progress = int(h?.progress, 100), name = str(h?.name, 1, 80);
+    if (order === null || level === null || progress === null || !name || !POS_RE.test(h.hut) || !POS_RE.test(h.at) || !Array.isArray(h.items) || h.items.length > 400) return bad;
+    const items = new Map();
+    for (const x of h.items) {
+      const item = str(x?.item, 1, 160), n = str(x?.name, 1, 60), need = int(x?.need, MAX_NEED), have = int(x?.have, MAX_NEED);
+      if (!item || !n || !need || have === null) return bad;
+      items.set(item, { item, name: n, qty: need, have: Math.min(need, have) });
+    }
+    huts.push({ hut: h.hut, at: h.at, order, level, progress, name, type: String(h.type || '').slice(0, 20), items: [...items.values()] });
+  }
+  return { key: `${host}|${dim}|${num}`, orders, huts, levels, recipes: Array.isArray(b.recipes) ? b.recipes.slice(0, 600) : [] };
+}
+/** Recipes from the game for things that have none here. */
+function learnRecipes(list, names) {
+  const offered = [], next = [...D.recipes], known = new Set([...next.map(r => resKey(r.name)), ...D.noGame]);
+  for (const x of list) { const r = readRecipe(x || {}); if (!r.error) offered.push(r); }
+  const used = reachable([...D.recipes, ...offered], names);
+  for (const r of offered) {
+    const k = resKey(r.name);
+    if (known.has(k) || !used.has(k) || next.length >= GAME_RECIPES_MAX || findCycle([...next, r], r.name)) continue;
+    known.add(k);
+    next.push({ id: id(), ...r, game: true });
+  }
+  if (next.length === D.recipes.length) return;
+  for (const [k, u] of undos) if (u.recipes) undos.delete(k);
+  D.recipes = next;
+  syncOutdated();
+}
+/** The builder's list as it is now. What went to the builder is taken off what the players have gathered. */
+function followList(bl, items, heir) {
+  const goals = [], taken = new Set();
+  for (const x of items) {
+    const old = bl.goals.find(g => g.item === x.item) || bl.goals.find(g => !items.some(y => y.item === g.item) && resKey(g.name) === resKey(x.name));
+    const name = old ? old.name : canonRes(x.name), k = resKey(name), same = taken.has(k) && goals.find(g => resKey(g.name) === k);
+    if (same) { same.qty += x.qty; same.have += x.have; continue; } // two things with one name
+    taken.add(k);
+    goals.push({ id: old?.id || id(), made: 0, item: x.item, name, qty: x.qty, have: x.have });
+  }
+  for (const g of goals) {
+    const old = bl.goals.find(o => o.id === g.id), left = g.qty - g.have;
+    if (!old?.ready) continue;
+    g.ready = Math.max(0, Math.min(left, old.ready - Math.max(0, old.qty - (old.have || 0) - left)));
+    g.made = g.ready;
+  }
+  const e = goalsError(goals); if (e) return e;
+  bl.goals = goals;
+  const want = new Map(breakdown(D.recipes, demand(goals)).roots.map(r => [resKey(r.name), r.qty]));
+  const mine = D.items.filter(i => i.buildId === bl.id);
+  for (const k of new Set(mine.map(i => resKey(i.resource)))) {
+    if (hasRecipe(k)) continue; // syncCraft turns these into ready things
+    const its = mine.filter(i => resKey(i.resource) === k);
+    let gone = sumNeeded(its) - (want.get(k) || 0);
+    for (const i of its.sort((a, b) => gotOf([b]) - gotOf([a]))) {
+      const cut = Math.min(Math.max(0, gone), gotOf([i]));
+      gone -= cut; i.needed -= cut;
+      i.gathered = i.done ? i.needed : i.gathered - cut;
+    }
+    D.items = D.items.filter(i => i.buildId !== bl.id || i.needed > 0);
+  }
+  syncCraft(bl, heir);
+  return null;
+}
+function followBuilders(c, r) {
+  const now = Date.now(), ours = D.builds.filter(bl => bl.game?.key === r.key);
+  const live = (order, at) => r.orders.has(`${order}@${at}`);
+  learnRecipes(r.recipes, r.huts.flatMap(h => h.items.map(x => x.name)));
+  for (const h of r.huts) {
+    if (!live(h.order, h.at) || (c.skip || []).includes(`${h.order}@${h.at}`)) continue;
+    let bl = ours.find(x => x.game.order === h.order && x.game.at === h.at);
+    if (!bl) {
+      if (!h.items.length) continue; // the builder has not counted yet
+      bl = { id: id(), name: h.name, desc: '', created: now, colonyId: c.id, members: [...c.members], goals: [], craftRoots: '[]', game: { key: r.key, order: h.order, at: h.at } };
+      if (followList(bl, h.items, c.owner)) { D.items = D.items.filter(i => i.buildId !== bl.id); continue; }
+      D.builds.push(bl);
+    } else if (h.items.length) followList(bl, h.items, bl.colonyId === c.id ? c.owner : ''); // empty: the server has restarted and the builder counts anew
+    if (bl.game.end) { delete bl.game.end; delete bl.off; }
+    Object.assign(bl.game, { hut: h.hut, level: h.level, type: h.type, progress: h.progress, t: now });
+  }
+  for (const bl of ours) {
+    const g = bl.game;
+    if (g.end || live(g.order, g.at)) continue;
+    const left = bl.goals.reduce((a, x) => a + x.qty - (x.have || 0), 0);
+    const built = (/^(BUILD|UPGRADE)$/.test(g.type) && int(r.levels[g.at]) >= g.level) || g.progress >= 95 || !left;
+    g.end = built ? 'done' : now - g.t < 12e4 ? 'cancel' : 'gone'; // gone: it happened while nobody with the mod was near
+    if (built) g.progress = 100;
+    g.t = now;
+    bl.off = true;
+  }
 }
 function undoRecipes(token) {
   const u = undos.get(token);
@@ -458,6 +580,7 @@ function addMember(bl, pid) {
 function migrateData() {
   if (!Array.isArray(D.colonies)) D.colonies = [];
   if (!Array.isArray(D.requests)) D.requests = [];
+  if (!Array.isArray(D.noGame)) D.noGame = []; // resKey of recipes from the game the admin deleted: they do not come back
   D.places ??= {}; // resKey(name) → place chosen by the admin; the rest is decided by name on the screens
   if (!Array.isArray(D.recipes)) D.recipes = START_RECIPES.map(r => ({ id: id(), ...structuredClone(r) }));
   for (const c of D.colonies) c.owner ??= '';
@@ -481,7 +604,7 @@ function migrateGoals() {
   }
   if (changed) save();
 }
-// recipes saved before builds followed them by themselves. No undo here, so a build where gathered things would vanish keeps «Пересчитать»
+/** Recount builds without an undo to offer; a build where gathered things would vanish keeps «Пересчитать». */
 function syncOutdated() {
   let changed = false;
   for (const bl of D.builds) {
@@ -493,7 +616,7 @@ function syncOutdated() {
     syncCraft(bl);
     changed = true;
   }
-  if (changed) save();
+  return changed;
 }
 // builds made before member lists existed: every player except the admin, plus anyone who already has a share there
 function migrateMembers() {
@@ -785,6 +908,14 @@ async function api(req, res, url) {
     return ok({ status: old?.ignored ? 'ignored' : 'waiting' });
   }
 
+  if (m === 'POST' && p[0] === 'mod' && p[1] === 'builders') {
+    const r = readBuilders(b); if (r.error) return err(res, 400, r.error);
+    const c = D.colonies.find(x => x.link?.key === r.key);
+    if (!c || !(u.admin || c.owner === u.id || c.members.includes(u.id))) return ok({ status: 'unlinked' });
+    followBuilders(c, r);
+    save(); return ok({ status: 'linked' });
+  }
+
   if (m === 'POST' && p[0] === 'password') {
     if (u.admin) return err(res, 400, 'Пароль админа задаётся в настройках сервера');
     if (!checkPass(b.oldPassword, u.pass)) return err(res, 403, 'Старый пароль неверный');
@@ -836,6 +967,7 @@ async function api(req, res, url) {
     if (m === 'PATCH' && p[2] === 'goals' && p[3] && p[4] === 'made') {
       if (!canMark(u, bl)) return err(res, 403, 'Отмечать могут участники постройки');
       if (bl.off) return err(res, 409, OFF);
+      if (byGameList(bl)) return err(res, 409, GAME);
       const g = bl.goals.find(x => x.id === p[3]); if (!g) return err(res, 404, 'Вещь не найдена');
       if (!hasRecipe(resKey(g.name))) return err(res, 400, 'Эту вещь отмечают ниже, в таблице сырья');
       const made = int(b.made); if (made === null) return err(res, 400, 'Плохое число');
@@ -855,7 +987,13 @@ async function api(req, res, url) {
       if ('desc' in b) bl.desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 160) : '';
       save(); return ok();
     }
-    if (m === 'DELETE' && !p[2]) { D.items = D.items.filter(i => i.buildId !== bl.id); D.builds = D.builds.filter(x => x !== bl); save(); return ok(); }
+    if (byGameList(bl) && (p[2] === 'goals' || p[2] === 'import')) return err(res, 409, GAME);
+    if (m === 'DELETE' && !p[2]) {
+      // still being built in the game: do not bring it back with the next report
+      const c = byGameList(bl) && D.colonies.find(x => x.link?.key === bl.game.key);
+      if (c) c.skip = [...(c.skip || []), `${bl.game.order}@${bl.game.at}`].slice(-100);
+      D.items = D.items.filter(i => i.buildId !== bl.id); D.builds = D.builds.filter(x => x !== bl); save(); return ok();
+    }
     if (m === 'POST' && p[2] === 'auto') {
       const mode = b.mode === 'all' ? 'all' : 'free';
       const token = snapshot(bl);
@@ -946,6 +1084,7 @@ async function api(req, res, url) {
     if (!canManage(u, bl)) return err(res, 403, 'Это может только админ или владелец колонии');
     const resource = str(b.resource, 1, 60), needed = int(b.needed);
     if (!resource || !needed) return err(res, 400, 'Укажите ресурс и количество');
+    if (byGameList(bl)) return err(res, 409, GAME);
     const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
     const e = addGoal(bl, resource, needed, assignee); if (e) return err(res, 400, e);
     save(); return ok();
@@ -1000,12 +1139,13 @@ async function api(req, res, url) {
     const r = p[1] ? D.recipes.find(x => x.id === p[1]) : null;
     if (p[1] && !r) return err(res, 404, 'Рецепт не найден');
     if (m === 'DELETE' && r) {
+      if (r.game) D.noGame = [...D.noGame.filter(k => k !== resKey(r.name)), resKey(r.name)];
       const x = setRecipes(D.recipes.filter(y => y !== r)); if (x.error) return err(res, 400, x.error);
       save(); return ok(x);
     }
     if ((m === 'POST' && !r) || (m === 'PATCH' && r)) {
       const x = readRecipe(b, r); if (x.error) return err(res, 400, x.error);
-      const done = setRecipes(r ? D.recipes.map(y => (y === r ? { ...r, ...x } : y)) : [...D.recipes, { id: id(), ...x }]);
+      const done = setRecipes(r ? D.recipes.map(y => (y === r ? { ...r, ...x, game: undefined } : y)) : [...D.recipes, { id: id(), ...x }]);
       if (done.error) return err(res, 400, done.error);
       save(); return ok(done);
     }
@@ -1172,7 +1312,7 @@ const server = http.createServer(async (req, res) => {
   ensureAdmin();
   migrateMembers();
   migrateGoals();
-  syncOutdated();
+  if (syncOutdated()) save(); // recipes saved before builds followed them by themselves
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)
