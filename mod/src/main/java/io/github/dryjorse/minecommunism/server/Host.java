@@ -1,0 +1,142 @@
+package io.github.dryjorse.minecommunism.server;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import io.github.dryjorse.minecommunism.MineCommunism;
+import io.github.dryjorse.minecommunism.Net;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.fml.ModList;
+
+import java.io.IOException;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** The checklist of the running server: its data, its clock and the players' requests. Everything runs on the server's thread. */
+public final class Host {
+    private static Host on;
+
+    public static void init() {
+        MinecraftForge.EVENT_BUS.addListener((ServerStartedEvent e) -> {
+            try { on = new Host(e.getServer()); } catch (IOException | RuntimeException x) { MineCommunism.LOG.error("The checklist cannot start", x); }
+        });
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> { if (on != null) on.save(); });
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> { Host h = on; on = null; if (h != null) { h.save(); h.vault.close(); } });
+        MinecraftForge.EVENT_BUS.addListener((LevelEvent.Save e) -> { if (on != null) on.save(); });
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> { if (on != null && e.phase == TickEvent.Phase.END) on.tick(); });
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> { if (on != null && e.getEntity() instanceof ServerPlayer p) on.user(p); });
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> { if (on != null) on.watching.remove(e.getEntity().getUUID()); });
+    }
+
+    private static final int SAVE_TICKS = 200, CALM_MS = 15_000;
+
+    private final MinecraftServer server;
+    private final Vault vault;
+    private final Core core;
+    private final Titles titles;
+    private final Routes routes;
+    private final MineColonies colonies;
+    /** players with the window open */
+    private final Set<UUID> watching = new HashSet<>();
+    private long told;
+    private int ticks;
+    private boolean broken, warned;
+
+    private Host(MinecraftServer server) throws IOException {
+        this.server = server;
+        vault = new Vault(server.getWorldPath(LevelResource.ROOT).resolve(MineCommunism.ID));
+        core = new Core(vault.load());
+        titles = new Titles(core);
+        titles.bring(vault.names());
+        routes = new Routes(core);
+        colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, new Follow(core, CALM_MS), titles) : null;
+        if (!titles.ready()) MineCommunism.LOG.info("The checklist waits for Russian names: they come from the game of the first operator with the mod who joins");
+    }
+
+    private void save() { if (core.dirty) { core.dirty = false; vault.save(core.d); } }
+
+    private Data.User user(ServerPlayer p) {
+        Data.User u = core.meet(p.getGameProfile().getName());
+        boolean admin = server.isSingleplayerOwner(p.getGameProfile()) || p.hasPermissions(2);
+        if (u.admin != admin) { u.admin = admin; core.save(); }
+        return u;
+    }
+
+    private void tick() {
+        ticks++;
+        if (ticks % 40 == 0 && colonies != null && !broken) look(ticks % 80 == 0, ticks % 400 == 0);
+        if (ticks % SAVE_TICKS == 0) save();
+        if (ticks % 4 == 0 && told != core.d.v) {
+            told = core.d.v;
+            for (UUID id : watching) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.changed(p, told); }
+        }
+    }
+    private void look(boolean builders, boolean stock) {
+        try { colonies.look(builders, stock); }
+        catch (RuntimeException | LinkageError e) {
+            // another version of MineColonies: the rest of the checklist keeps working. Anything else may pass, so try again
+            broken = e instanceof LinkageError;
+            if (!warned) MineCommunism.LOG.error("Cannot read colonies from MineColonies", e);
+            warned = true;
+        }
+    }
+
+    // ---------- requests
+
+    public record Answer(int code, JsonObject body) {}
+
+    public static void watch(ServerPlayer p, boolean yes) { if (on != null) { if (yes) on.watching.add(p.getUUID()); else on.watching.remove(p.getUUID()); } }
+
+    /** An operator may send big things. */
+    public static boolean trusted(ServerPlayer p) { return on != null && on.user(p).admin; }
+
+    public static Answer ask(ServerPlayer p, String method, String path, JsonObject body) {
+        if (on == null) return refuse(503, "Чек-лист на сервере не запустился. Админу стоит посмотреть лог сервера.");
+        try { return new Answer(200, on.answer(p, on.user(p), method, path, body)); }
+        catch (Core.Refuse e) { return refuse(e.code, e.getMessage()); }
+        catch (Exception e) {
+            MineCommunism.LOG.error("{} {} of {}", method, path, p.getGameProfile().getName(), e);
+            return refuse(500, "Ошибка на сервере");
+        }
+    }
+    public static Answer refuse(int code, String message) {
+        JsonObject o = new JsonObject();
+        o.addProperty("error", message);
+        return new Answer(code, o);
+    }
+
+    private JsonObject answer(ServerPlayer p, Data.User u, String method, String path, JsonObject body) {
+        JsonObject o = new JsonObject();
+        if (path.startsWith("/api/icons/") && method.equals("GET")) {
+            byte[] png = vault.icon(path.substring("/api/icons/".length()));
+            if (png == null) throw new Core.Refuse(404, "Нет картинки");
+            o.addProperty("png", Base64.getEncoder().encodeToString(png));
+            return o;
+        }
+        switch (method + " " + path) {
+            case "GET /api/hello" -> { o.addProperty("names", u.admin && titles.wanting()); return o; }
+            case "POST /api/names" -> {
+                admin(u);
+                Map<String, String> names = new HashMap<>();
+                for (var e : body.entrySet()) if (e.getValue() instanceof JsonPrimitive v && v.isString()) names.put(e.getKey(), v.getAsString());
+                titles.bring(names);
+                vault.names(titles.brought());
+                return o;
+            }
+            default -> { return routes.handle(u, method, path, body); }
+        }
+    }
+    private static void admin(Data.User u) { if (!u.admin) throw new Core.Refuse(403, "Это может только админ"); }
+}

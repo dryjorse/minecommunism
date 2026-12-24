@@ -3,14 +3,12 @@ package io.github.dryjorse.minecommunism;
 import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.IntConsumer;
 
-/** The site's «Мои задания» and «Постройки» inside the game. */
+/** «Мои задания» and «Постройки». */
 public class ChecklistScreen extends ManageScreen {
     static final int STACK = 64;
     enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
@@ -52,7 +50,7 @@ public class ChecklistScreen extends ManageScreen {
     /** for automatic screenshots */
     public void show(String build, double scrollTo) { tab = build == null ? Tab.MY : Tab.BUILDS; buildId = build == null ? "" : build; scroll = scrollTo; }
     public void tab(String name) { tab = Tab.valueOf(name); buildId = ""; scroll = 0; }
-    public void open(String toggleKey) { toggled.put(toggleKey, true); }
+    public void unfold(String toggleKey) { toggled.put(toggleKey, true); }
 
     // ---------- frame
 
@@ -68,7 +66,7 @@ public class ChecklistScreen extends ManageScreen {
         clip(x0, top, x0 + w, bottom);
         scroll = Mth.clamp(scroll, 0, Math.max(0, contentH - (bottom - top)));
         int y = top + 8 - (int) scroll, end;
-        if (s == null) end = signIn(x, y, cw);
+        if (s == null) end = waiting(x, y, cw);
         else if (tab == Tab.MY) end = my(x, y, cw);
         else if (tab == Tab.CRAFTS) end = crafts(x, y, cw);
         else if (tab == Tab.PLAYERS) end = players(x, y, cw);
@@ -112,13 +110,6 @@ public class ChecklistScreen extends ManageScreen {
         boolean dark = MineCommunism.DARK.get();
         button(dark ? "☀" : "☾", x, y0 + 5, 16, Look.PLAIN, true, () -> { MineCommunism.DARK.set(!dark); theme(!dark); });
         tip(x, y0 + 5, 16, BTN_H, dark ? "Светлое окно" : "Тёмное окно");
-        int sw = buttonWidth("Сайт");
-        x -= sw + 2;
-        button("Сайт", x, y0 + 5, Look.PLAIN, true, () -> ConfirmLinkScreen.confirmLinkNow(store.site(), this, true));
-        boolean on = store.online();
-        x -= 12;
-        box(x, y0 + 9, 7, 7, on ? 0xFF7CF05A : GOLD, 0x80000000);
-        tip(x - 2, y0 + 6, 11, 13, on ? "Обновляется вживую" : "Подключаюсь к сайту");
         int tx = x0 + 8;
         for (Tab t : Tab.values()) {
             int tw = width(t.label) + 16;
@@ -139,54 +130,20 @@ public class ChecklistScreen extends ManageScreen {
         }
     }
 
-    // ---------- signing in
+    // ---------- before the first answer
 
-    private int signIn(int x, int y, int cw) {
-        boolean busy = store.busy();
+    private int waiting(int x, int y, int cw) {
         return card(x, y, cw, line, y1 -> {
-            int cx = x + 10, iw = Math.min(200, cw - 20), yy = y1;
-            Store.Phase p = store.phase();
-            String title = switch (p) {
-                case CONNECTING -> "Подключаюсь" + ".".repeat((int) (Util.getMillis() / 500 % 4));
-                case FAILED -> "Не получилось подключиться";
-                case NEW -> "Привет, " + store.nick() + "!";
-                case INVITE -> "Код приглашения";
-                case PASSWORD -> "Вход с сайта";
-                case RESET -> "Ник занят другим компьютером";
-                case READY -> "";
-            };
-            big(title, cx, yy, 1.4f, ink, false);
-            yy += 18;
-            if (p == Store.Phase.CONNECTING) return wrap("Если сайт давно никто не открывал, он просыпается до минуты.", cx, yy, cw - 20, mut) + 2;
-            if (!store.message().isEmpty()) yy = wrap(store.message(), cx, yy, cw - 20, p == Store.Phase.FAILED || p == Store.Phase.RESET ? ink : mid) + 4;
-            switch (p) {
-                case NEW -> {
-                    yy = wrap("Вы заходите впервые. Ник закрепится за этим компьютером, пароль не нужен.", cx, yy, cw - 20, mut) + 4;
-                    int bx = button("Начать", cx, yy, Look.GO, !busy, () -> store.login("", "", "", true));
-                    button("У меня есть аккаунт на сайте", bx + 4, yy, Look.PLAIN, !busy, () -> { texts.put("account", ""); store.choosePassword(); });
-                }
-                case INVITE -> {
-                    Runnable go = () -> store.login("", "", texts.getOrDefault("invite", ""), true);
-                    input("invite", "Код от админа", false, cx, yy, iw, go);
-                    button("Войти", cx + iw + 4, yy + 1, Look.GO, !busy, () -> { blur(); go.run(); });
-                    yy += 2;
-                }
-                case PASSWORD -> {
-                    texts.putIfAbsent("account", store.nick());
-                    Runnable go = () -> { store.login(texts.getOrDefault("account", ""), texts.getOrDefault("password", ""), "", false); texts.remove("password"); };
-                    text("Ник на сайте", cx, yy, mut); yy += 11;
-                    input("account", "Ник на сайте", false, cx, yy, iw, () -> focus("password", texts.getOrDefault("password", ""), false, go)); yy += 21;
-                    text("Пароль от сайта, нужен один раз", cx, yy, mut); yy += 11;
-                    input("password", "Пароль", true, cx, yy, iw, go); yy += 21;
-                    button(busy ? "Вхожу..." : "Войти", cx, yy, Look.GO, !busy, () -> { blur(); go.run(); });
-                }
-                default -> button("Попробовать снова", cx, yy, Look.GO, !busy, store::connect);
-            }
+            boolean failed = store.phase() == Store.Phase.FAILED;
+            big(failed ? "Чек-лист недоступен" : "Загружаю" + ".".repeat((int) (Util.getMillis() / 500 % 4)), x + 10, y1, 1.4f, ink, false);
+            if (!failed) return y1 + 16;
+            int yy = wrap(store.message(), x + 10, y1 + 18, cw - 20, ink) + 4;
+            button("Попробовать снова", x + 10, yy, Look.GO, !store.busy(), store::connect);
             return yy + BTN_H;
-        }) ;
+        });
     }
 
-    // ---------- what the site calculates in src/lib/game.ts and useData.ts
+    // ---------- sums
 
     static String stacks(long n) {
         if (n < STACK) return Math.max(0, n) + " шт.";
@@ -207,7 +164,7 @@ public class ChecklistScreen extends ManageScreen {
     @Override String owner(Model.Item i) { return i.assignee != null && playerById.containsKey(i.assignee) ? i.assignee : ""; }
     private boolean mine(Model.Item i) { return s.me.id.equals(i.assignee); }
 
-    /** Shares of the same resource in the same build are one task; the site keeps them apart. */
+    /** Shares of the same resource in the same build are one task; the server keeps them apart. */
     private static List<List<Model.Item>> tasks(List<Model.Item> its) {
         Map<String, List<Model.Item>> m = new LinkedHashMap<>();
         for (Model.Item i : its) m.computeIfAbsent(i.buildId + "|" + Names.key(i.resource), k -> new ArrayList<>()).add(i);
@@ -243,6 +200,8 @@ public class ChecklistScreen extends ManageScreen {
         List<List<Model.Item>> active = tasks(all.stream().filter(i -> !i.done).toList()), done = tasks(all.stream().filter(i -> i.done).toList());
         long free = tasks.stream().filter(i -> !i.done && owner(i).isEmpty()).count();
         double p = progress(all);
+        List<String> colonies = s.colonies.stream().filter(c -> c.members.contains(s.me.id)).map(c -> c.name).toList();
+        String home = colonies.isEmpty() ? "Вы пока не в колонии" : (colonies.size() == 1 ? "Колония: " : "Колонии: ") + String.join(", ", colonies);
 
         y = card(x, y, cw, line, y1 -> {
             face(s.me.name, x + 10, y1, 28);
@@ -250,15 +209,15 @@ public class ChecklistScreen extends ManageScreen {
             if (!all.isEmpty()) { int pw = Math.round(width(pct(p)) * 1.8f); big(pct(p), right - pw, y1 + 2, 1.8f, ink, false); right -= pw + 8; }
             big(fit(s.me.name, Math.round((right - tx) / 1.4f)), tx, y1, 1.4f, ink, false);
             textFit(all.isEmpty() ? "Пока заданий нет." : "Заданий: " + (active.size() + done.size()) + " · сдано " + done.size() + " · осталось добыть " + stacks(left(all)), tx, y1 + 14, right - tx, mut);
-            if (!all.isEmpty()) bar(tx, y1 + 25, x + cw - 10 - tx, 7, p);
-            return y1 + 32;
+            textFit(home, tx, y1 + 24, right - tx, mut);
+            if (!all.isEmpty()) bar(tx, y1 + 36, x + cw - 10 - tx, 7, p);
+            return y1 + (all.isEmpty() ? 34 : 43);
         }) + 8;
-        for (Store.Sent c : store.colonies()) y = colonyCard(c, x, y, cw) + 8;
 
         if (!active.isEmpty()) y = card(x, y, cw, line, y1 -> taskList("Нужно добыть", active, all, x, y1, cw)) + 8;
         else {
             String title = all.isEmpty() ? "Заданий пока нет" : "Всё сдано!";
-            String text = all.isEmpty() ? "Ресурсы распределит админ или владелец вашей колонии." : "Отличная работа.";
+            String text = !all.isEmpty() ? "Отличная работа." : colonies.isEmpty() ? "Когда владелец добавит вас в колонию в ратуше MineColonies, её постройки появятся здесь сами." : "Ресурсы распределит админ или владелец вашей колонии.";
             String more = free > 0 ? " Можно взять свободные ресурсы в постройках: " + free + "." : "";
             y = card(x, y, cw, line, y1 -> {
                 big(title, x + 10, y1, 1.4f, ink, false);
@@ -270,27 +229,6 @@ public class ChecklistScreen extends ManageScreen {
             return toggled.getOrDefault("my-done", false) ? taskRows("done", done, all, x, y2, cw) : y2;
         }) + 8;
         return y;
-    }
-
-    /** The player's own colony in MineColonies and what the site says about it. */
-    private int colonyCard(Store.Sent c, int x, int y, int cw) {
-        boolean linked = c.status.equals("linked");
-        Model.Colony on = linked ? s.colonies.stream().filter(k -> k.linked && s.me.id.equals(k.owner) && k.name.equalsIgnoreCase(c.now.name())).findFirst().orElse(null) : null;
-        String text = !c.error.isEmpty() ? c.error : switch (c.status) {
-            case "linked" -> "Связана с сайтом, название и состав обновляются сами.";
-            case "waiting" -> s.me.admin ? "Подтвердите её на сайте, вкладка «Колонии»." : "Ждёт подтверждения админа.";
-            case "ignored" -> "Админ скрыл эту заявку.";
-            default -> "Отправляю на сайт...";
-        };
-        return card(x, y, cw, linked ? line : mid, y1 -> {
-            String count = c.now.members().size() + " " + plural(c.now.members().size(), "игрок", "игрока", "игроков");
-            text(count, x + cw - 10 - width(count), y1, mut);
-            textFit("Ваша колония: " + c.now.name(), x + 10, y1, cw - 28 - width(count), ink);
-            int y2 = wrap(text, x + 10, y1 + 12, cw - 20, linked ? mut : mid);
-            if (on != null && on.missing != null && !on.missing.isEmpty()) y2 = wrap("Ещё не заходили в мод или на сайт: " + String.join(", ", on.missing), x + 10, y2, cw - 20, mut);
-            if (on != null && on.conflicts != null && !on.conflicts.isEmpty()) y2 = wrap("Уже в другой колонии на сайте: " + String.join(", ", on.conflicts), x + 10, y2, cw - 20, mid);
-            return y2;
-        });
     }
 
     @Override int fold(String id, String label, int x, int y, int cw) { return fold(id, label, false, x, y, cw); }
@@ -341,7 +279,9 @@ public class ChecklistScreen extends ManageScreen {
         text(st.label, x + cw - 6 - sw, y + 5, st.color);
         int tx = x + 28;
         textFit(first.resource, tx, y + 4, x + cw - 14 - sw - tx, ink);
-        textFit("нужно " + stacks(need), tx, y + 14, cw - 34, mut);
+        Model.Build build = buildById.get(first.buildId);
+        int stock = build == null || done ? 0 : build.inStock(first.resource);
+        textFit("нужно " + stacks(need) + (stock > 0 ? " · на складе колонии " + stock : ""), tx, y + 14, cw - 34, mut);
         int cy = y + 25, cx = counter("t:" + first.id, have, Integer.MAX_VALUE, x + 7, cy, v -> setTogether(shares, v));
         String of = "/ " + need;
         text(of, cx + 4, cy + 4, mut);
@@ -357,7 +297,6 @@ public class ChecklistScreen extends ManageScreen {
 
     // ---------- «Постройки»
 
-
     private String summary(Model.Build b, List<Model.Item> its) {
         long kinds = its.stream().map(i -> i.resource.trim().toLowerCase(Locale.ROOT)).distinct().count(), total = its.stream().mapToLong(i -> i.needed).sum(), st = Math.round(total / 64.0);
         long free = its.stream().filter(i -> owner(i).isEmpty()).count();
@@ -370,7 +309,7 @@ public class ChecklistScreen extends ManageScreen {
         if (canCreate()) y = newBuild(x, y, cw) + 8;
         if (s.builds.isEmpty()) return card(x, y, cw, line, y1 -> {
             big("Построек пока нет", x + 10, y1, 1.4f, ink, false);
-            return wrap(canCreate() ? "Создайте первую постройку выше." : "Их добавит админ или владелец вашей колонии.", x + 10, y1 + 16, cw - 20, mut);
+            return wrap("Постройка появится сама, когда строитель колонии возьмёт заказ." + (canCreate() ? " Можно и создать её вручную выше." : ""), x + 10, y1 + 16, cw - 20, mut);
         });
         List<Model.Build> sorted = s.builds.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList(), off = sorted.stream().filter(b -> b.off).toList();
         y = buildCards(sorted.stream().filter(b -> !b.off).toList(), x, y, cw);
@@ -405,7 +344,7 @@ public class ChecklistScreen extends ManageScreen {
         return y + 20;
     }
 
-    /** How old the numbers are. Not a time of day: Java's time zone may differ from the computer's. The site moves `t` once in five minutes. */
+    /** How old the numbers are. Not a time of day: Java's time zone may differ from the computer's. The server moves `t` once in five minutes. */
     private static String age(double t) {
         long m = Math.max(0, (System.currentTimeMillis() - (long) t) / 60_000);
         return m < 6 ? "Обновлено только что." : m < 90 ? "Обновлено " + m + " мин назад." : m < 36 * 60 ? "Обновлено " + Math.round(m / 60f) + " ч назад." : "Обновлено " + Math.round(m / 1440f) + " дн. назад.";
@@ -490,7 +429,7 @@ public class ChecklistScreen extends ManageScreen {
             StringBuilder t = new StringBuilder();
             for (Model.Amount a : r.from) t.append(t.isEmpty() ? "Из: " : ", ").append(a.name).append(' ').append(a.qty * (long) crafts);
             textFit(t.toString(), x + 5, y + 39, gw - 10, mut);
-        } else { // a raw thing: the site counts it from the table below
+        } else { // a raw thing: the server counts it from the table below
             textFit(done ? "Собрано" : "Добыть: отмечают ниже, в сырье", x + 5, y + 39, gw - 10, mut);
             return;
         }
@@ -573,8 +512,11 @@ public class ChecklistScreen extends ManageScreen {
         String parts = q.items.size() > 1 ? "×" + q.items.size() : "";
         int nx = x + 33, nw = right - nx - (parts.isEmpty() ? 0 : width(parts) + 4);
         textFit(q.name, nx, y + 7, nw, ink);
-        if (!parts.isEmpty()) text(parts, nx + Math.min(width(q.name), nw) + 4, y + 7, mut);
-        tip(x + 12, y, 18, 20, q.name + ": " + stacks(q.need));
+        int nameW = Math.min(width(q.name), nw), stock = q.done ? 0 : b.inStock(q.name);
+        if (!parts.isEmpty()) text(parts, nx + nameW + 4, y + 7, mut);
+        String in = "склад " + stock;
+        if (stock > 0 && nameW + 6 + width(in) <= nw) text(in, nx + nw - width(in), y + 7, ok);
+        tip(x + 12, y, 18, 20, q.name + ": " + stacks(q.need) + (stock > 0 ? ". На складе колонии: " + stock : ""));
         y += 21;
         if (open) for (Model.Item i : q.items) y = share(b, i, x, y, cw);
         return y;

@@ -3,28 +3,23 @@ package io.github.dryjorse.minecommunism;
 import java.util.List;
 import java.util.Map;
 
-/** What the site sends from /api/state; field names are the JSON names. Lists may be null in a broken answer, see {@link State#ok}. */
+/** What the server answers with; field names are the JSON names. Lists may be null in a broken answer, see {@link State#ok}. */
 public final class Model {
     private Model() {}
 
     public static class State {
         public long v;
-        /** only in the answer to a colony report: linked, waiting, ignored */
-        public String status;
         /** only in the answer to an action */
         public String undo, created;
         public int assigned, freed;
-        /** only in the answer to a resource scroll */
-        public Scrolled scroll;
         public Me me;
-        public boolean invite;
         public List<Build> builds;
         public List<Item> items;
         public List<Colony> colonies;
         public List<Recipe> recipes;
         public List<Player> players;
         public Map<String, String> icons;
-        /** key of a thing → place chosen by the admin; null from an older site */
+        /** key of a thing → place chosen by the admin */
         public Map<String, String> places;
 
         boolean ok() {
@@ -32,12 +27,9 @@ public final class Model {
         }
     }
 
-    /** What became of the build: an error, or how many raw resources are left to gather. */
-    public static class Scrolled { public String name, error; public int left; public boolean off, fresh; }
-
     public static class Me { public String id, name; public boolean admin; }
 
-    public static class Player { public String id, name, mc; public boolean admin, device; }
+    public static class Player { public String id, name, mc; public boolean admin; }
 
     public static class Amount { public String name; public int qty; }
 
@@ -52,7 +44,7 @@ public final class Model {
 
     public static class Recipe { public String id, name; public int out; /** brought from the game by the mod */ public boolean game; public List<Amount> from; }
 
-    public static class Colony { public String id, name, color, owner; public List<String> members, missing, conflicts; public boolean linked; }
+    public static class Colony { public String id, name, color, owner; public List<String> members; public boolean linked; }
 
     public static class Build {
         public String id, name, desc, colonyId;
@@ -65,9 +57,12 @@ public final class Model {
         public List<Goal> goals;
         public Craft craft;
         public Game game;
+        /** key of a thing → how many are in the warehouse of its colony; null when nobody has looked */
+        public Map<String, Integer> stock;
 
         /** nobody edits its list by hand */
         boolean led() { return game != null && game.end == null; }
+        int inStock(String name) { return stock == null ? 0 : stock.getOrDefault(Names.key(name), 0); }
     }
 
     public static class Item {

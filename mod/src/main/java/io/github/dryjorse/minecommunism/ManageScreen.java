@@ -16,7 +16,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** «Крафты», «Игроки» and everything the admin or a colony's owner changes. The site checks every right again. */
+/** «Крафты», «Игроки» and everything the admin or a colony's owner changes. The server checks every right again. */
 abstract class ManageScreen extends Ui {
     final Store store = Store.get();
     Model.State s;
@@ -42,7 +42,7 @@ abstract class ManageScreen extends Ui {
         if (!now.equals(known)) { known = now; pool = Names.hints(now); }
     }
 
-    // ---------- rights, the same as on the site
+    // ---------- rights, the same as on the server
 
     boolean manages(Model.Build b) {
         if (s.me.admin) return true;
@@ -87,7 +87,7 @@ abstract class ManageScreen extends Ui {
         g.pose().popPose();
     }
 
-    /** {@code done}: the message to show, null for none. {@code then} runs only when the site agreed. */
+    /** {@code done}: the message to show, null for none. {@code then} runs only when the server agreed. */
     void run(String method, String path, Object body, Function<Model.State, String> done, Consumer<Model.State> then) {
         if (working) return;
         working = true;
@@ -176,8 +176,7 @@ abstract class ManageScreen extends Ui {
                     () -> run("POST", "/api/builds/" + b.id + "/members", Map.of("playerId", p.id), r -> p.name + (eligible(b, p.id) ? ": теперь участник" : ": теперь помощник"), null))).toList()));
         }
         Model.Colony c = colony(b.colonyId);
-        if (c == null || c.missing == null || c.missing.isEmpty()) return f.y + BTN_H;
-        return wrap("Нет в списке: " + String.join(", ", c.missing) + ". Ещё не заходили на сайт или в мод под этим ником.", x, f.y + BTN_H + 3, cw, mut);
+        return f.y + BTN_H;
     }
 
     void pickAssignee(Model.Build b, String title, Consumer<String> chosen) {
@@ -440,23 +439,22 @@ abstract class ManageScreen extends Ui {
 
     // ---------- «Игроки»
 
-    private String passwordFor = "";
-
     int players(int x, int y, int cw) {
         List<Model.Player> list = s.players.stream().sorted(Comparator.<Model.Player, Boolean>comparing(p -> !p.admin).thenComparing(p -> p.name, String.CASE_INSENSITIVE_ORDER)).toList();
-        return card(x, y, cw, line, y1 -> {
+        y = card(x, y, cw, line, y1 -> {
             int cx = x + 10, iw = cw - 20;
             big("Игроки", cx, y1, 1.4f, ink, false);
-            int yy = wrap("Новый игрок появится здесь, когда откроет мод или зарегистрируется на сайте.", cx, y1 + 16, iw, mut) + 3;
+            int yy = wrap("Новый игрок появится здесь, когда зайдёт на сервер или вступит в колонию.", cx, y1 + 16, iw, mut) + 3;
             for (Model.Player p : list) yy = player(p, cx, yy, iw);
             return yy;
-        });
+        }) + 8;
+        return s.me.admin ? leftovers(x, y, cw) : y;
     }
 
     private int player(Model.Player p, int x, int y, int cw) {
         List<Model.Item> its = activeItems().stream().filter(i -> p.id.equals(owner(i))).toList();
-        Model.Colony c = s.colonies.stream().filter(k -> k.members.contains(p.id)).findFirst().orElse(null);
-        boolean secret = !s.me.admin && c != null && !c.members.contains(s.me.id);
+        List<Model.Colony> in = s.colonies.stream().filter(k -> k.members.contains(p.id)).sorted(Comparator.comparing(k -> !p.id.equals(k.owner))).toList();
+        boolean secret = !s.me.admin && in.stream().anyMatch(k -> !k.members.contains(s.me.id));
         rect(x, y, cw, 1, soft);
         y += 5;
         face(p.name, x, y, 24);
@@ -466,36 +464,34 @@ abstract class ManageScreen extends Ui {
         textFit(name, tx, y + 1, right - tx - (p.admin ? 40 : 0), p.id.equals(s.me.id) ? ok : ink);
         if (p.admin) text("Админ", tx + Math.min(width(name), right - tx - 40) + 6, y + 1, mid);
         long done = its.stream().filter(i -> i.done).count();
-        String info = (c == null ? "" : c.name + (p.id.equals(c.owner) ? ", владелец" : "") + " · ")
+        String info = in.stream().map(k -> k.name + (p.id.equals(k.owner) ? " (владелец)" : "") + " · ").collect(Collectors.joining())
                 + (its.isEmpty() ? secret ? "задания скрыты" : "заданий нет" : "заданий " + its.size() + " · сдано " + done + " · осталось " + ChecklistScreen.stacks(ChecklistScreen.left(its)));
         textFit(info, tx, y + 12, x + cw - tx, mut);
         if (!its.isEmpty()) bar(tx, y + 23, x + cw - tx, 6, ChecklistScreen.progress(its));
         y += its.isEmpty() ? 27 : 32;
-        if (!s.me.admin || p.admin && !p.device) return y + 2;
-        if (p.id.equals(passwordFor)) {
-            Runnable save = () -> {
-                if (field("new.password").length() < 6) { say("Пароль: от 6 символов", true, null); return; }
-                run("POST", "/api/players/" + p.id + "/password", Map.of("password", field("new.password")), r -> "Пароль для " + p.name + " изменён. Передайте его игроку.", r -> { passwordFor = ""; texts.remove("new.password"); });
-            };
-            input("new.password", "Новый пароль", false, tx, y, 130, save);
-            int bx = button("Сохранить", tx + 134, y + 1, Look.GO, !working, () -> { blur(); save.run(); });
-            button("Отмена", bx + 4, y + 1, Look.GHOST, true, () -> { passwordFor = ""; texts.remove("new.password"); });
-            return y + 22;
-        }
-        String free = "device:" + p.id, del = "player:" + p.id;
-        Flow f = new Flow(tx, y, x + cw - tx, BTN_H + 3);
-        if (p.device) {
-            int bw = confirmWidth(free, "Отвязать компьютер", "Точно отвязать?");
-            f.place(bw);
-            confirm(free, "Отвязать компьютер", "Точно отвязать?", f.x, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/players/" + p.id + "/device", null, r -> p.name + ": мод можно открыть на другом компьютере", null));
-            tip(f.x, f.y, bw, BTN_H, "Нужно, если игрок сменил компьютер");
-        }
-        if (!p.admin) {
-            f.place(buttonWidth("Новый пароль"));
-            button("Новый пароль", f.x, f.y, Look.GHOST, true, () -> { passwordFor = p.id; texts.remove("new.password"); });
-            f.place(confirmWidth(del, "Удалить", "Точно удалить?"));
-            confirm(del, "Удалить", "Точно удалить?", f.x, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/players/" + p.id, null, r -> p.name + ": игрок удалён, его ресурсы стали свободными", null));
-        }
-        return f.y + BTN_H + 5;
+        if (!s.me.admin || p.admin) return y + 2;
+        String del = "player:" + p.id;
+        confirm(del, "Удалить", "Точно удалить?", tx, y, Look.GHOST, !working, () -> run("DELETE", "/api/players/" + p.id, null, r -> p.name + ": игрок удалён, его ресурсы стали свободными", null));
+        return y + BTN_H + 5;
+    }
+
+    // ---------- the admin's: colonies nobody has in the game any more
+
+    private int leftovers(int x, int y, int cw) {
+        List<Model.Colony> gone = s.colonies.stream().filter(c -> !c.linked).toList();
+        if (gone.isEmpty()) return y;
+        return card(x, y, cw, line, y1 -> {
+            int cx = x + 10, iw = cw - 20;
+            big("Колонии не из игры", cx, y1, 1.4f, ink, false);
+            int yy = wrap("Их нет на этом сервере. Если удалить колонию, её постройки тоже удалятся.", cx, y1 + 16, iw, mut) + 3;
+            for (Model.Colony c : gone) {
+                String del = "colony:" + c.id;
+                int dw = confirmWidth(del, "Удалить", "Удалить с постройками?");
+                textFit(c.name, cx, yy + 4, iw - dw - 6, ink);
+                confirm(del, "Удалить", "Удалить с постройками?", cx + iw - dw, yy, Look.GHOST, !working, () -> run("DELETE", "/api/colonies/" + c.id, null, r -> "Колония «" + c.name + "» удалена", null));
+                yy += BTN_H + 3;
+            }
+            return yy;
+        }) + 8;
     }
 }

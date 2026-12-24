@@ -4,13 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.dryjorse.minecommunism.server.Titles;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -27,25 +27,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Names on the site are plain Russian words. Here they get the site's colours and the game's items. */
+/** Names on the checklist are plain Russian words. Here they get colours and the game's items. */
 final class Names {
     private Names() {}
-
-    /** Names the site spells differently from the game. */
-    private static final Map<String, String> ALIAS = new HashMap<>();
-    static {
-        String[] a = {
-            "дубовые бревна", "oak_log", "факелы", "torch", "железные слитки", "iron_ingot", "медные слитки", "copper_ingot",
-            "золотые слитки", "gold_ingot", "редстоун", "redstone", "кварц", "quartz", "изумруды", "emerald", "алмазы", "diamond",
-            "незерит", "netherite_ingot", "палки", "stick", "дубовые плиты", "oak_slab", "дубовые ступени", "oak_stairs",
-            "приставная лестница", "ladder", "компостер", "composter", "кровать", "red_bed",
-            "плиты из каменных кирпичей", "stone_brick_slab", "ступени из каменных кирпичей", "stone_brick_stairs",
-            "булыжниковые плиты", "cobblestone_slab", "булыжниковые ступени", "cobblestone_stairs", "булыжниковая ограда", "cobblestone_wall",
-            "кирпич (предмет)", "brick", "глиняный шарик", "clay_ball", "железные самородки", "iron_nugget",
-            "повторитель", "repeater", "компаратор", "comparator", "слизь", "slime_ball", "стол зачарования", "enchanting_table",
-        };
-        for (int i = 0; i < a.length; i += 2) ALIAS.put(a[i], a[i + 1]);
-    }
 
     private static final Map<String, Integer> COLORS = new LinkedHashMap<>();
     private static final List<String> PRESETS = new ArrayList<>();
@@ -68,7 +52,8 @@ final class Names {
         });
     }
 
-    private static Map<String, Item> loadItems() {
+    /** The game's Russian names, whatever language it is in: translation key → name. */
+    private static Map<String, String> language() {
         Map<String, String> lang = new HashMap<>();
         var rm = Minecraft.getInstance().getResourceManager();
         for (String ns : rm.getNamespaces()) {
@@ -81,73 +66,21 @@ final class Names {
                 }
             }
         }
-        Map<String, Item> out = new HashMap<>();
-        for (Item i : BuiltInRegistries.ITEM) {
-            String n = lang.get(i.getDescriptionId());
-            if (n == null || i == Items.AIR) continue;
-            TITLES.put(i, n);
-            // the game itself wins over other mods' things with the same name
-            if ("minecraft".equals(BuiltInRegistries.ITEM.getKey(i).getNamespace())) out.put(key(n), i); else out.putIfAbsent(key(n), i);
-        }
-        ALIAS.forEach((n, id) -> out.put(n, BuiltInRegistries.ITEM.get(new ResourceLocation(id))));
+        return lang;
+    }
+    private static Map<String, Item> loadItems() { return Titles.index(language(), TITLES); }
+
+    /** Names of everything the game has, for a server that has none in Russian; "" where there is no Russian name. */
+    static Map<String, String> forServer() {
+        Map<String, String> lang = language(), out = new HashMap<>();
+        for (Item i : BuiltInRegistries.ITEM) out.put(i.getDescriptionId(), lang.getOrDefault(i.getDescriptionId(), ""));
+        for (var b : BuiltInRegistries.BLOCK) out.put(b.getDescriptionId(), lang.getOrDefault(b.getDescriptionId(), ""));
         return out;
     }
 
     private static final Map<Item, String> TITLES = new HashMap<>();
 
-    /** The item with exactly this name, or null. */
-    static Item exact(String name) {
-        if (items == null) items = loadItems();
-        return items.get(key(name));
-    }
-
-    /** What the site calls the game's items: its own resources first, then names from recipes. */
-    private static List<Model.Recipe> siteOf;
-    private static final Map<Item, String> SITE = new HashMap<>();
-    private static Map<Item, String> site(List<Model.Recipe> recipes) {
-        if (siteOf == recipes) return SITE;
-        siteOf = recipes;
-        SITE.clear();
-        if (COLORS.isEmpty()) loadColors();
-        for (String n : PRESETS) put(n);
-        for (Model.Recipe r : recipes) { put(r.name); for (Model.Amount a : r.from) put(a.name); }
-        return SITE;
-    }
-    private static void put(String name) { Item i = exact(name); if (i != null) SITE.putIfAbsent(i, name); }
-
-    static boolean isKnown(Item i, List<Model.Recipe> recipes) { return site(recipes).containsKey(i); }
-
-    private static final int LONGEST = 60;
-
-    /** The site's name for a thing of the game. Different things get different names. */
-    static String of(ItemStack s, List<Model.Recipe> recipes) {
-        Item i = s.getItem();
-        List<Item> parts = GameRecipes.materials(s);
-        if (!parts.isEmpty()) { // a decorated block: «Framed Дубовые доски (Камень + Дубовые доски)»
-            StringBuilder b = new StringBuilder(s.getHoverName().getString().trim());
-            for (int k = 0; k < parts.size(); k++) b.append(k == 0 ? " (" : " + ").append(of(new ItemStack(parts.get(k)), recipes));
-            return cut(b.append(')').toString(), id(s));
-        }
-        String known = site(recipes).get(i);
-        if (known != null) return known;
-        String t = TITLES.get(i);
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(i);
-        if (t == null) t = new ItemStack(i).getHoverName().getString().trim();
-        Item same = exact(t);
-        if (t.isEmpty()) t = id.toString();
-        else if (same != null && same != i) t += " (" + (id.getNamespace().equals("minecraft") ? id.getPath() : id) + ")";
-        return cut(t, id.toString());
-    }
-    private static String cut(String s, String id) { return s.length() <= LONGEST ? s : s.substring(0, LONGEST - 6).trim() + " " + hash(id); }
-    private static String hash(String s) { return String.format("%05x", s.hashCode() & 0xFFFFF); }
-
-    /** Tells things apart whatever language the game is in. */
-    static String id(ItemStack s) {
-        String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
-        return s.hasTag() && !s.isDamageableItem() ? id + "#" + Integer.toHexString(s.getTag().toString().hashCode()) : id;
-    }
-
-    /** Every name the site knows: raw resources, crafted things and their ingredients. */
+    /** Every name the checklist knows: raw resources, crafted things and their ingredients. */
     static List<String> known(List<Model.Recipe> recipes) {
         if (COLORS.isEmpty()) loadColors();
         Set<String> out = new TreeSet<>(Collator.getInstance(Locale.forLanguageTag("ru")));
@@ -165,7 +98,7 @@ final class Names {
         return out;
     }
 
-    /** The coloured block the site shows for things without a picture. */
+    /** The coloured block shown for things without a picture. */
     static int color(String name) {
         if (COLORS.isEmpty()) loadColors();
         String s = name.trim().toLowerCase(Locale.ROOT), best = "";

@@ -22,14 +22,26 @@ minecraft {
     copyIdeResources = true
     runs {
         client {
-            workingDirectory project.file('run')
+            workingDirectory project.file(findProperty('dir') ?: 'run')
             property 'forge.logging.console.level', 'info'
             args '--username', findProperty('nick') ?: 'Dev'
             args '--width', findProperty('w') ?: '1280', '--height', findProperty('h') ?: '720'
             if (project.hasProperty('shots')) property 'minecommunism.shots', file(findProperty('shots')).absolutePath
             // a throwaway home, so test keys never mix with the real one
-            if (project.hasProperty('server')) property 'minecommunism.server', findProperty('server')
+            if (project.hasProperty('join')) args '--quickPlayMultiplayer', findProperty('join')
             if (project.hasProperty('home')) property 'user.home', findProperty('home')
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                    source sourceSets.dev
+                }
+            }
+        }
+        // starts a server without players, runs the tests of the dev folder and stops
+        gameTestServer {
+            workingDirectory project.file('run-server')
+            property 'forge.logging.console.level', 'info'
+            property 'forge.enabledGameTestNamespaces', mod_id
             mods {
                 "${mod_id}" {
                     source sourceSets.main
@@ -59,7 +71,7 @@ tasks.named('processResources', ProcessResources).configure {
     inputs.properties props
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand props }
     // the same names, colours and prompt as on the site
-    from('../shared') { include 'resources.json', 'places.json', 'import-prompt.txt'; into 'assets/minecommunism' }
+    from('../shared') { include 'resources.json', 'places.json', 'recipes.json', 'import-prompt.txt'; into 'assets/minecommunism' }
 }
 
 tasks.named('jar', Jar).configure {
