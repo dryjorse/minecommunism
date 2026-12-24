@@ -192,6 +192,29 @@ abstract class ManageScreen extends Ui {
     int manage(Model.Build b, List<Model.Item> its, int x, int y, int cw) {
         rect(x, y, cw, 1, soft);
         y += 6;
+        if (!b.led()) y = adding(b, x, y, cw);
+
+        Flow f = new Flow(x, y + 3, cw, BTN_H + 4);
+        if (!importing(b.id) && !b.led()) { f.place(buttonWidth("Вставить список")); button("Вставить список", f.x, f.y, Look.PLAIN, true, () -> startImport(b.id)); }
+        boolean free = its.stream().anyMatch(i -> owner(i).isEmpty());
+        f.place(buttonWidth("Раздать свободное"));
+        button("Раздать свободное", f.x, f.y, Look.PLAIN, free && !working, () -> distribute(b, "free"));
+        tip(f.x, f.y, buttonWidth("Раздать свободное"), BTN_H, "Раздать участникам только свободные доли");
+        String again = "again:" + b.id, gone = "gone:" + b.id;
+        int aw = confirmWidth(again, "Распределить заново", "Точно перераспределить?");
+        f.place(aw);
+        confirm(again, "Распределить заново", "Точно перераспределить?", f.x, f.y, Look.PLAIN, !its.isEmpty() && !working, () -> distribute(b, "all"));
+        tip(f.x, f.y, aw, BTN_H, "Собрать доли, по которым ещё ничего не собрано, и раздать заново");
+        String turn = b.off ? "Сделать активной" : "Сделать неактивной";
+        f.place(buttonWidth(turn));
+        button(turn, f.x, f.y, b.off ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/builds/" + b.id, Map.of("off", !b.off), r -> "«" + b.name + (b.off ? "» снова активна" : "» теперь неактивна"), null));
+        tip(f.x, f.y, buttonWidth(turn), BTN_H, b.off ? "Вернуть её ресурсы в задания игроков" : "Убрать её ресурсы из заданий. Доли и собранное сохранятся.");
+        f.place(confirmWidth(gone, "Удалить постройку", "Точно удалить?"));
+        confirm(gone, "Удалить постройку", "Точно удалить?", f.x, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id, null, r -> "Постройка удалена", r -> leaveBuild("")));
+        return f.y + BTN_H;
+    }
+
+    private int adding(Model.Build b, int x, int y, int cw) {
         big("Добавить предмет", x, y, 1.2f, ink, false);
         y += 14;
         boolean recipe = crafted.contains(Names.key(field("add.name")));
@@ -220,25 +243,7 @@ abstract class ManageScreen extends Ui {
             y = importList(have, "Внести всё", "", x, y + 4, cw, (list, replace) -> run("POST", "/api/builds/" + b.id + "/import",
                     Map.of("items", list, "mode", replace ? "replace" : "add"), r -> "Внесено строк: " + list.size(), r -> imp = null)) + 6;
         }
-
-        f = new Flow(x, y + 3, cw, BTN_H + 4);
-        if (!importing(b.id)) { f.place(buttonWidth("Вставить список")); button("Вставить список", f.x, f.y, Look.PLAIN, true, () -> startImport(b.id)); }
-        boolean free = its.stream().anyMatch(i -> owner(i).isEmpty());
-        f.place(buttonWidth("Раздать свободное"));
-        button("Раздать свободное", f.x, f.y, Look.PLAIN, free && !working, () -> distribute(b, "free"));
-        tip(f.x, f.y, buttonWidth("Раздать свободное"), BTN_H, "Раздать участникам только свободные доли");
-        String again = "again:" + b.id, gone = "gone:" + b.id;
-        int aw = confirmWidth(again, "Распределить заново", "Точно перераспределить?");
-        f.place(aw);
-        confirm(again, "Распределить заново", "Точно перераспределить?", f.x, f.y, Look.PLAIN, !its.isEmpty() && !working, () -> distribute(b, "all"));
-        tip(f.x, f.y, aw, BTN_H, "Собрать доли, по которым ещё ничего не собрано, и раздать заново");
-        String turn = b.off ? "Сделать активной" : "Сделать неактивной";
-        f.place(buttonWidth(turn));
-        button(turn, f.x, f.y, b.off ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/builds/" + b.id, Map.of("off", !b.off), r -> "«" + b.name + (b.off ? "» снова активна" : "» теперь неактивна"), null));
-        tip(f.x, f.y, buttonWidth(turn), BTN_H, b.off ? "Вернуть её ресурсы в задания игроков" : "Убрать её ресурсы из заданий. Доли и собранное сохранятся.");
-        f.place(confirmWidth(gone, "Удалить постройку", "Точно удалить?"));
-        confirm(gone, "Удалить постройку", "Точно удалить?", f.x, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id, null, r -> "Постройка удалена", r -> leaveBuild("")));
-        return f.y + BTN_H;
+        return y;
     }
 
     private void distribute(Model.Build b, String mode) {
@@ -418,7 +423,7 @@ abstract class ManageScreen extends Ui {
                 String del = "recipe:" + r.id, from = r.from.stream().map(a -> a.name + " " + a.qty).collect(Collectors.joining(" + "));
                 int dw = confirmWidth(del, "×", "Удалить?"), ew = buttonWidth("Изменить"), tools = s.me.admin ? dw + ew + 8 : 0;
                 icon(r.name, cx, yy, 16);
-                textFit(r.name + " × " + r.out, cx + 22, yy, iw - 22 - tools, ink);
+                textFit(r.name + " × " + r.out + (r.game ? " (из игры)" : ""), cx + 22, yy, iw - 22 - tools, ink);
                 int end = wrap("← " + from, cx + 22, yy + 10, iw - 22 - tools, mut);
                 if (s.me.admin) {
                     button("Изменить", cx + iw - dw - ew - 4, yy + 1, Look.GHOST, true, () -> edit(r));

@@ -36,13 +36,16 @@ public final class Model {
 
     public static class Amount { public String name; public int qty; }
 
-    public static class Goal extends Amount { public String id; public int made; }
+    public static class Goal extends Amount { public String id; public int made; /** already in the builder's hut */ public int have; }
+
+    /** The build follows a builder of MineColonies; end: done, cancel, gone, or null while it is being built. */
+    public static class Game { public int progress; public double t; public String end; }
 
     public static class Step { public String name; public long qty, made; public List<Amount> from; }
 
     public static class Craft { public List<Step> steps; public boolean stale; }
 
-    public static class Recipe { public String id, name; public int out; public List<Amount> from; }
+    public static class Recipe { public String id, name; public int out; /** brought from the game by the mod */ public boolean game; public List<Amount> from; }
 
     public static class Colony { public String id, name, color, owner; public List<String> members, missing, conflicts; public boolean linked; }
 
@@ -54,6 +57,10 @@ public final class Model {
         public List<String> members;
         public List<Goal> goals;
         public Craft craft;
+        public Game game;
+
+        /** nobody edits its list by hand */
+        boolean led() { return game != null && game.end == null; }
     }
 
     public static class Item {

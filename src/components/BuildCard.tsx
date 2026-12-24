@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { addGoal, deleteBuild, distribute, editBuild, importList, perform, withUndo } from '../api/actions';
 import type { Build } from '../api/types';
 import { useData } from '../api/useData';
-import { clampInt, isTemp, pct, progressOf } from '../lib/game';
+import { GAME_END, byGame, clampInt, clock, isTemp, pct, progressOf } from '../lib/game';
 import { knownNames, nameKey } from '../lib/resources';
 import { BuildGoals } from './BuildGoals';
 import { ImportList } from './ImportList';
@@ -59,7 +59,8 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
   const admin = data.canManage(build.id) && !temp;
   const colony = data.colonyById.get(build.colonyId);
   const items = data.items.filter(i => i.buildId === build.id);
-  const p = progressOf(items);
+  const { game } = build, led = byGame(build);
+  const p = game ? game.progress / 100 : progressOf(items);
   const free = items.filter(i => !data.ownerOf(i)).length;
   const run = async (mode: 'free' | 'all') => {
     setAssigning(true);
@@ -94,8 +95,9 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         </div>
         <b className="pct">{pct(p)}</b>
       </div>
-      {build.off && <p className="off-note"><span className="badge">Неактивна</span> Её ресурсов нет в заданиях, отмечать собранное нельзя.</p>}
-      <ProgressBar value={p} label={`Готовность: ${build.name}`} />
+      {led && game && <p className="off-note small"><span className="badge">Из MineColonies</span> Построено {game.progress}%. Список ведёт строитель в игре. Данные на {clock(game.t)}.</p>}
+      {build.off && <p className="off-note"><span className="badge">{game?.end ? GAME_END[game.end] : 'Неактивна'}</span> Её ресурсов нет в заданиях, отмечать собранное нельзя.</p>}
+      <ProgressBar value={p} label={`${game ? 'Построено' : 'Готовность'}: ${build.name}`} />
       <p className="muted small meta">
         {data.isAdmin && !temp ? (
           <select className="colony-pick" aria-label="Чья постройка" value={build.colonyId} onChange={e => void perform(editBuild(build.id, { colonyId: e.target.value }), 'Постройка передана')}>
@@ -107,18 +109,18 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
         {resourceSummary(items)}{free > 0 && <> · свободных долей {free}</>}
         {admin && linked && <> · <Link to={`/builds/${build.id}`}>открыть</Link></>}
       </p>
-      {!temp && <BuildGoals build={build} manage={admin} />}
+      {!temp && <BuildGoals build={build} manage={admin && !led} />}
       {!temp && <Members build={build} />}
       {build.goals.length > 0 && items.length > 0 && <h3 className="raw-title">Сырьё для добычи</h3>}
       {items.length ? (
         <ResourceTable items={items} />
       ) : (
-        <p className="muted">{admin ? 'Добавьте нужные предметы ниже.' : 'Предметы ещё не добавлены.'}</p>
+        <p className="muted">{led ? 'Добывать больше нечего: всё нужное уже у строителя.' : admin ? 'Добавьте нужные предметы ниже.' : 'Предметы ещё не добавлены.'}</p>
       )}
       {admin && (
         <>
-          <AddResourceForm buildId={build.id} />
-          {importing && (
+          {!led && <AddResourceForm buildId={build.id} />}
+          {importing && !led && (
             <ImportList
               have={have}
               submitLabel="Внести всё"
@@ -127,7 +129,7 @@ export function BuildCard({ build, linked = true }: { build: Build; linked?: boo
             />
           )}
           <div className="bact">
-            {!importing && <button type="button" className="btn" onClick={() => setImporting(true)}>Вставить список</button>}
+            {!importing && !led && <button type="button" className="btn" onClick={() => setImporting(true)}>Вставить список</button>}
             <button type="button" className="btn" disabled={assigning || !free} title="Раздать участникам только свободные доли" onClick={() => void run('free')}>
               {assigning ? 'Распределяю…' : 'Раздать свободное'}
             </button>

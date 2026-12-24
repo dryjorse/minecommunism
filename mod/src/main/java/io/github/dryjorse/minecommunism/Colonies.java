@@ -26,14 +26,20 @@ final class Colonies {
     private static final Pattern NICK = Pattern.compile("[\\p{L}\\p{N}_.\\- ]{2,32}");
     private static boolean broken, warned;
 
+    /** The address of the server the player is on, or empty: worlds on this computer do not count, nor does a game without MineColonies. */
+    static String server() {
+        if (!ModList.get().isLoaded("minecolonies")) return "";
+        ServerData data = Minecraft.getInstance().getCurrentServer();
+        String s = System.getProperty("minecommunism.server", data == null ? "" : data.ip);
+        return s == null ? "" : s.trim();
+    }
+
     /** Colonies this player owns in the current world. Worlds on this computer do not count. */
     static List<Report> mine(String nick) {
         Minecraft mc = Minecraft.getInstance();
-        if (broken || mc.level == null || !ModList.get().isLoaded("minecolonies")) return List.of();
-        ServerData data = mc.getCurrentServer();
-        String server = System.getProperty("minecommunism.server", data == null ? "" : data.ip);
-        if (server.isBlank()) return List.of();
-        try { return Reader.read(mc.level, server.trim(), nick); }
+        String server = server();
+        if (broken || mc.level == null || server.isEmpty()) return List.of();
+        try { return Reader.read(mc.level, server, nick); }
         catch (RuntimeException | LinkageError e) {
             // another version of MineColonies: stop asking, the rest of the mod keeps working. Anything else may pass, so try again
             broken = e instanceof LinkageError;

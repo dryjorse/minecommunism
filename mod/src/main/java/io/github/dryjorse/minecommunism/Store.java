@@ -199,11 +199,11 @@ public final class Store {
         for (Model.Build b : server.builds) {
             if (b.goals.stream().noneMatch(g -> drafts.containsKey(g.id))) { s.builds.add(b); continue; }
             Model.Build c = new Model.Build();
-            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.craft = b.craft;
+            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.craft = b.craft; c.game = b.game;
             c.goals = new ArrayList<>();
             for (Model.Goal g : b.goals) {
                 Model.Goal x = new Model.Goal();
-                x.id = g.id; x.name = g.name; x.qty = g.qty;
+                x.id = g.id; x.name = g.name; x.qty = g.qty; x.have = g.have;
                 Draft d = drafts.get(g.id);
                 x.made = d != null && d.count != null ? d.count : g.made;
                 c.goals.add(x);
@@ -224,7 +224,7 @@ public final class Store {
 
     /** Runs every client tick, also while the window is closed, so nothing marked is lost. */
     void tick() {
-        if (++ticks % 40 == 0) reportColonies();
+        if (++ticks % 40 == 0) { reportColonies(); reportBuilders(); }
         if (phase != Phase.READY || drafts.isEmpty()) return;
         long now = System.currentTimeMillis();
         for (var e : List.copyOf(drafts.entrySet())) {
@@ -275,11 +275,7 @@ public final class Store {
         sameAccount();
         for (Colonies.Report r : mine) reports.computeIfAbsent(r.key(), k -> new Sent()).now = r;
         long now = System.currentTimeMillis();
-        if (phase != Phase.READY) {
-            // sign in quietly; whatever needs the player's answer waits for the window
-            if (!busy && !open && now >= retry && (api == null || phase == Phase.FAILED)) { retry = now + 120_000; connect(); }
-            return;
-        }
+        if (phase != Phase.READY) { quietly(now); return; }
         for (Sent x : reports.values()) {
             // with the window open, a change on the site may be the admin's answer
             boolean ask = !x.now.equals(x.sent) || open && server.v != x.seen;
@@ -297,6 +293,51 @@ public final class Store {
                 accept(s, n);
             }));
         }
+    }
+
+    /** Sign in without the window; whatever needs the player's answer waits for it. */
+    private void quietly(long now) {
+        if (!busy && !open && now >= retry && (api == null || phase == Phase.FAILED)) { retry = now + 120_000; connect(); }
+    }
+
+    // ---------- what the colony's builders need goes to the site while the player is in the colony
+
+    private static final long SETTLE_MS = 15_000, STEADY_MS = 6_000, REFRESH_MS = 10_000, ALIVE_MS = 60_000;
+    private static final Model.State NO_SITE = new Model.State();
+    static { NO_SITE.recipes = List.of(); }
+    private Builders.Report told;
+    private String at = "";
+    private List<String> orders = List.of();
+    private long entered, steady, refreshed, nextTold, toldAt;
+    private boolean telling;
+
+    private void reportBuilders() {
+        long now = System.currentTimeMillis();
+        boolean refresh = now - refreshed >= REFRESH_MS;
+        Builders.Report r = Builders.here(nick(), server == null ? NO_SITE : server, refresh);
+        if (r == null) { at = ""; told = null; return; }
+        if (refresh) refreshed = now;
+        if (!r.key().equals(at)) { at = r.key(); entered = now; orders = r.orders(); steady = now; told = null; }
+        // orders and huts come from the server one by one: a half-read colony would close builds that are still going
+        if (!r.orders().equals(orders)) { orders = r.orders(); steady = now; }
+        if (now - entered < SETTLE_MS || now - steady < STEADY_MS || telling || now < nextTold) return;
+        if (r.equals(told) && now - toldAt < ALIVE_MS) return;
+        if (told == null && r.orders().isEmpty() && (server == null || server.builds.stream().noneMatch(Model.Build::led))) return;
+        sameAccount();
+        if (phase != Phase.READY) { quietly(now); return; }
+        Api a = api;
+        long n = ++asked;
+        telling = true;
+        a.send("POST", "/api/mod/builders", r).whenComplete((s, e) -> main(() -> {
+            telling = false;
+            long t = System.currentTimeMillis();
+            // 404: the site is older than this mod
+            nextTold = t + (e != null ? Api.failure(e).status == 404 ? 300_000 : 60_000 : "linked".equals(s.status) ? 5_000 : 60_000);
+            if (a != api || phase != Phase.READY) return;
+            if (e != null) { MineCommunism.LOG.warn("Builders were not sent: {}", Api.failure(e).getMessage()); return; }
+            told = r; toldAt = t;
+            accept(s, n);
+        }));
     }
 
     // ---------- the admin's pictures, for things the game does not have

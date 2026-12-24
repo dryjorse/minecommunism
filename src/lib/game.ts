@@ -1,4 +1,4 @@
-import type { Item } from '../api/types';
+import type { Build, Item } from '../api/types';
 
 export const STACK = 64;
 
@@ -61,6 +61,15 @@ export const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeC
 /** Items created optimistically carry a temporary id until the server confirms them. */
 export const isTemp = (id: string) => id.startsWith('tmp-');
 export const tempId = () => `tmp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** The game leads this build's list: nobody edits it by hand. */
+export const byGame = (b: Build) => !!b.game && !b.game.end;
+export const GAME_END = { done: 'Построено', cancel: 'Отменено', gone: 'Заказ закрыт' } as const;
+/** «14:32», or «23.12, 14:32» for another day */
+export function clock(t: number): string {
+  const d = new Date(t), time = d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('ru', { day: '2-digit', month: '2-digit' })}, ${time}`;
+}
 
 export const pct = (p: number) => `${Math.round(p * 100)}%`;
 

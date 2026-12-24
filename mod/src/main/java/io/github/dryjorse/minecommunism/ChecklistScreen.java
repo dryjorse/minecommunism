@@ -392,16 +392,22 @@ public class ChecklistScreen extends ManageScreen {
     }
 
     private int buildHead(Model.Build b, List<Model.Item> its, int x, int y, int cw) {
-        double p = progress(its);
+        double p = b.game != null ? b.game.progress / 100d : progress(its);
         int pw = Math.round(width(pct(p)) * 1.6f), tw = cw - 28 - pw;
         big(pct(p), x + cw - 10 - pw, y, 1.6f, ink, false);
         big(fit(b.name, Math.round(tw / 1.4f)), x + 10, y, 1.4f, ink, false);
         y += 15;
         if (b.desc != null && !b.desc.isEmpty()) y = wrap(b.desc, x + 10, y, cw - 20, mut) + 1;
-        if (b.off) y = wrap("Неактивна: её ресурсов нет в заданиях, отмечать собранное нельзя.", x + 10, y, cw - 20, mid) + 1;
+        if (b.led()) y = wrap("Из MineColonies: построено " + b.game.progress + "%, список ведёт строитель. Данные на " + clock(b.game.t) + ".", x + 10, y, cw - 20, mid) + 1;
+        if (b.off) y = wrap((b.game == null || b.game.end == null ? "Неактивна" : b.game.end.equals("done") ? "Построено" : b.game.end.equals("cancel") ? "Отменено" : "Заказ закрыт") + ": её ресурсов нет в заданиях, отмечать собранное нельзя.", x + 10, y, cw - 20, mid) + 1;
         bar(x + 10, y, cw - 20, 7, p);
         textFit(summary(b, its), x + 10, y + 11, cw - 20, mut);
         return y + 20;
+    }
+
+    private static String clock(double t) {
+        var z = java.time.Instant.ofEpochMilli((long) t).atZone(java.time.ZoneId.systemDefault());
+        return z.format(java.time.format.DateTimeFormatter.ofPattern(z.toLocalDate().equals(java.time.LocalDate.now()) ? "HH:mm" : "dd.MM, HH:mm"));
     }
 
     private int build(Model.Build b, int x, int y, int cw) {
@@ -412,7 +418,7 @@ public class ChecklistScreen extends ManageScreen {
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
-            yy = its.isEmpty() ? wrap(manages(b) ? "Добавьте нужные предметы ниже." : "Предметы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
+            yy = its.isEmpty() ? wrap(b.led() ? "Добывать больше нечего: всё нужное уже у строителя." : manages(b) ? "Добавьте нужные предметы ниже." : "Предметы ещё не добавлены.", x + 10, yy, cw - 20, mut) : table(b, its, x + 8, yy, cw - 16);
             return manages(b) ? manage(b, its, x + 10, yy + 8, cw - 20) : yy;
         });
     }
@@ -440,8 +446,8 @@ public class ChecklistScreen extends ManageScreen {
         String r = "готово " + ready + " из " + list.size();
         text(r, x + cw - width(r), y + 2, ready == list.size() ? ok : mut);
         y += 14;
-        boolean mark = !b.off && (manages(b) || b.members.contains(s.me.id));
-        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, gh = mark ? 66 : 48;
+        boolean mark = !b.off && !b.led() && (manages(b) || b.members.contains(s.me.id));
+        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, gh = mark ? 66 : b.led() ? 58 : 48;
         for (int k = 0; k < list.size(); k++) {
             if (k > 0 && k % cols == 0) y += gh + 6;
             goal(b, list.get(k), x + k % cols * (gw + 6), y, gw, gh, mark);
@@ -469,15 +475,17 @@ public class ChecklistScreen extends ManageScreen {
         boolean done = made >= q.qty;
         box(x, y, gw, gh, row, done ? ok : GOLD);
         icon(q.name, x + 5, y + 5, 24);
-        int xw = manages(b) ? confirmWidth("goal:" + q.id, "×", "Убрать?") + 3 : 0;
+        int xw = manages(b) && !b.led() ? confirmWidth("goal:" + q.id, "×", "Убрать?") + 3 : 0;
         textFit(q.name, x + 34, y + 6, gw - 38 - xw, ink);
         if (xw > 0) confirm("goal:" + q.id, "×", "Убрать?", x + gw - xw, y + 3, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/goals/" + q.id, null, r -> q.name + ": убрано из постройки", null));
         String n = made + " / " + q.qty + " шт.";
         text(n, x + 34, y + 17, done ? ok : mid);
         bar(x + 5, y + 32, gw - 10, 5, q.qty == 0 ? 0 : (double) made / q.qty);
+        if (b.led()) textFit("У строителя: " + q.have + " из " + q.qty, x + 5, y + 48, gw - 10, q.have >= q.qty ? ok : mid);
+        if (b.led() && q.have >= q.qty) return;
         Model.Recipe r = s.recipes.stream().filter(z -> Names.key(z.name).equals(Names.key(q.name))).findFirst().orElse(null);
         if (r != null && r.out > 0) {
-            int crafts = (q.qty + r.out - 1) / r.out;
+            int crafts = (q.qty - q.have + r.out - 1) / r.out;
             StringBuilder t = new StringBuilder();
             for (Model.Amount a : r.from) t.append(t.isEmpty() ? "Из: " : ", ").append(a.name).append(' ').append(a.qty * (long) crafts);
             textFit(t.toString(), x + 5, y + 39, gw - 10, mut);

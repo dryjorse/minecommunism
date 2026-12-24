@@ -1,7 +1,7 @@
 import { changeMade, deleteGoal, editGoal, recalcBuild, withUndo } from '../api/actions';
 import type { Build, Goal } from '../api/types';
 import { useData, type Data } from '../api/useData';
-import { STACK, clampInt, stacks } from '../lib/game';
+import { STACK, byGame, clampInt, stacks } from '../lib/game';
 import { nameKey } from '../lib/resources';
 import { ItemIcon } from './ItemIcon';
 import { Counter } from './Stepper';
@@ -12,7 +12,8 @@ const isMade = (g: Goal) => g.made >= g.qty;
 function GoalCard({ goal: g, build, manage, d }: { goal: Goal; build: Build; manage: boolean; d: Data }) {
   const made = Math.min(g.made, g.qty), done = isMade(g);
   const recipe = d.recipes.find(r => nameKey(r.name) === nameKey(g.name));
-  const crafts = recipe ? Math.ceil(g.qty / recipe.out) : 0;
+  const have = Math.min(g.have ?? 0, g.qty), led = byGame(build);
+  const crafts = recipe ? Math.ceil((g.qty - have) / recipe.out) : 0;
   const change = (f: (v: number, g: Goal) => number) => changeMade(build.id, g.id, f);
   return (
     <li className={`goal${done ? ' done' : ''}`}>
@@ -30,8 +31,9 @@ function GoalCard({ goal: g, build, manage, d }: { goal: Goal; build: Build; man
         {manage && <ConfirmButton className="chip-x" title={`Убрать из постройки: ${g.name}`} confirmText="Убрать?" onConfirm={() => void withUndo(build.id, deleteGoal(build.id, g.id), () => `${g.name}: убрано из постройки`)}>×</ConfirmButton>}
       </div>
       <div className="goal-bar" aria-hidden="true"><i style={{ width: `${(made / g.qty) * 100}%` }} /></div>
-      {recipe ? <p className="muted small goal-from">Из: {recipe.from.map(f => `${f.name} ${f.qty * crafts}`).join(', ')}</p> : <p className="muted small goal-from">{done ? 'Собрано' : 'Добыть: отмечают ниже, в сырье'}</p>}
-      {recipe && d.canMark(build) ? (
+      {led && <p className={`small goal-hut${have >= g.qty ? ' goal-ok' : ''}`}>У строителя: {have} из {g.qty}</p>}
+      {have >= g.qty && g.qty > 0 && led ? null : recipe ? <p className="muted small goal-from">Из: {recipe.from.map(f => `${f.name} ${f.qty * crafts}`).join(', ')}</p> : <p className="muted small goal-from">{done ? 'Собрано' : 'Добыть: отмечают ниже, в сырье'}</p>}
+      {led ? null : recipe && d.canMark(build) ? (
         <div className="goal-act">
           <Counter compact value={made} max={g.qty} label={`Скрафчено: ${g.name}`} change={change} />
           {done

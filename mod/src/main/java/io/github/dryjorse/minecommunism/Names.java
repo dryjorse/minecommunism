@@ -95,6 +95,58 @@ final class Names {
 
     private static final Map<Item, String> TITLES = new HashMap<>();
 
+    /** The item with exactly this name, or null. */
+    static Item exact(String name) {
+        if (items == null) items = loadItems();
+        return items.get(key(name));
+    }
+
+    /** What the site calls the game's items: its own resources first, then names from recipes. */
+    private static List<Model.Recipe> siteOf;
+    private static final Map<Item, String> SITE = new HashMap<>();
+    private static Map<Item, String> site(List<Model.Recipe> recipes) {
+        if (siteOf == recipes) return SITE;
+        siteOf = recipes;
+        SITE.clear();
+        if (COLORS.isEmpty()) loadColors();
+        for (String n : PRESETS) put(n);
+        for (Model.Recipe r : recipes) { put(r.name); for (Model.Amount a : r.from) put(a.name); }
+        return SITE;
+    }
+    private static void put(String name) { Item i = exact(name); if (i != null) SITE.putIfAbsent(i, name); }
+
+    static boolean isKnown(Item i, List<Model.Recipe> recipes) { return site(recipes).containsKey(i); }
+
+    private static final int LONGEST = 60;
+
+    /** The site's name for a thing of the game. Different things get different names. */
+    static String of(ItemStack s, List<Model.Recipe> recipes) {
+        Item i = s.getItem();
+        List<Item> parts = GameRecipes.materials(s);
+        if (!parts.isEmpty()) { // a decorated block: «Framed Дубовые доски (Камень + Дубовые доски)»
+            StringBuilder b = new StringBuilder(s.getHoverName().getString().trim());
+            for (int k = 0; k < parts.size(); k++) b.append(k == 0 ? " (" : " + ").append(of(new ItemStack(parts.get(k)), recipes));
+            return cut(b.append(')').toString(), id(s));
+        }
+        String known = site(recipes).get(i);
+        if (known != null) return known;
+        String t = TITLES.get(i);
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(i);
+        if (t == null) t = new ItemStack(i).getHoverName().getString().trim();
+        Item same = exact(t);
+        if (t.isEmpty()) t = id.toString();
+        else if (same != null && same != i) t += " (" + (id.getNamespace().equals("minecraft") ? id.getPath() : id) + ")";
+        return cut(t, id.toString());
+    }
+    private static String cut(String s, String id) { return s.length() <= LONGEST ? s : s.substring(0, LONGEST - 6).trim() + " " + hash(id); }
+    private static String hash(String s) { return String.format("%05x", s.hashCode() & 0xFFFFF); }
+
+    /** Tells things apart whatever language the game is in. */
+    static String id(ItemStack s) {
+        String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+        return s.hasTag() && !s.isDamageableItem() ? id + "#" + Integer.toHexString(s.getTag().toString().hashCode()) : id;
+    }
+
     /** Every name the site knows: raw resources, crafted things and their ingredients. */
     static List<String> known(List<Model.Recipe> recipes) {
         if (COLORS.isEmpty()) loadColors();

@@ -197,10 +197,10 @@ function send(res, code, body, headers = {}) {
   stored().then(go, go);
 }
 const err = (res, code, msg) => send(res, code, { error: msg });
-function readJson(req) {
+function readJson(req, max = 65536) {
   return new Promise((ok, no) => {
     let n = 0; const chunks = [];
-    req.on('data', c => { n += c.length; if (n > 65536) { no(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', c => { n += c.length; if (n > max) { no(new Error('too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { ok(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { no(new Error('bad json')); } });
     req.on('error', no);
   });
@@ -343,6 +343,7 @@ function syncCraft(bl, heir) {
     g.made = 0;
   }
   bl.craftRoots = rootsSig(roots);
+  if (bl.game) delete bl.game.low; // counted by other recipes; followList sets it again
   dropUndo(bl.id);
 }
 /** One raw resource gave way to another (a recipe changed): if all that was left to gather of it was one player's, the new one is theirs too. */
@@ -394,7 +395,9 @@ function reachable(recipes, names) {
 }
 
 // ---------- builds that follow a builder of MineColonies. The mod of any player near the colony reports what each builder
-// still needs and has; nobody edits such a list by hand. bl.game: { key: the colony's, hut, order, at, level, type, progress, t, end }
+// still needs and has; nobody edits such a list by hand. bl.game: { key: the colony's, hut, order, at, level, type, progress, t, end, low }
+// `low`: the least that was ever still to bring, by raw resource and by goal. Only going below it means something new has reached
+// the builder: the numbers may also jump up and back when the game sends old data, and that must not eat what players have gathered.
 const GAME = 'Список этой постройки ведёт игра';
 const byGameList = bl => !!bl.game && !bl.game.end;
 const POS_RE = /^-?\d{1,8},-?\d{1,5},-?\d{1,8}$/;
@@ -435,7 +438,7 @@ function learnRecipes(list, names) {
 }
 /** The builder's list as it is now. What went to the builder is taken off what the players have gathered. */
 function followList(bl, items, heir) {
-  const goals = [], taken = new Set();
+  const goals = [], taken = new Set(), low = { ...bl.game.low };
   for (const x of items) {
     const old = bl.goals.find(g => g.item === x.item) || bl.goals.find(g => !items.some(y => y.item === g.item) && resKey(g.name) === resKey(x.name));
     const name = old ? old.name : canonRes(x.name), k = resKey(name), same = taken.has(k) && goals.find(g => resKey(g.name) === k);
@@ -446,7 +449,8 @@ function followList(bl, items, heir) {
   for (const g of goals) {
     const old = bl.goals.find(o => o.id === g.id), left = g.qty - g.have;
     if (!old?.ready) continue;
-    g.ready = Math.max(0, Math.min(left, old.ready - Math.max(0, old.qty - (old.have || 0) - left)));
+    const was = old.qty - (old.have || 0);
+    g.ready = Math.max(0, Math.min(left, old.ready - Math.max(0, Math.min(was, low[`g:${g.id}`] ?? was) - left)));
     g.made = g.ready;
   }
   const e = goalsError(goals); if (e) return e;
@@ -456,7 +460,8 @@ function followList(bl, items, heir) {
   for (const k of new Set(mine.map(i => resKey(i.resource)))) {
     if (hasRecipe(k)) continue; // syncCraft turns these into ready things
     const its = mine.filter(i => resKey(i.resource) === k);
-    let gone = sumNeeded(its) - (want.get(k) || 0);
+    const was = sumNeeded(its);
+    let gone = Math.min(was, low[k] ?? was) - (want.get(k) || 0);
     for (const i of its.sort((a, b) => gotOf([b]) - gotOf([a]))) {
       const cut = Math.min(Math.max(0, gone), gotOf([i]));
       gone -= cut; i.needed -= cut;
@@ -465,10 +470,23 @@ function followList(bl, items, heir) {
     D.items = D.items.filter(i => i.buildId !== bl.id || i.needed > 0);
   }
   syncCraft(bl, heir);
+  const next = {};
+  const least = (k, v) => { next[k] = Math.min(v, low[k] ?? v); };
+  for (const [k, v] of want) least(k, v);
+  for (const g of goals) least(`g:${g.id}`, g.qty - g.have);
+  bl.game.low = next;
   return null;
 }
+const seenAt = new Map(); // build id → when its order was last reported; bl.game.t moves less often, not to disturb everyone
+const TOUCH_MS = 5 * 60e3;
+/** Returns whether anything worth saving has changed. */
 function followBuilders(c, r) {
   const now = Date.now(), ours = D.builds.filter(bl => bl.game?.key === r.key);
+  const sig = () => {
+    const mine = D.builds.filter(bl => bl.game?.key === r.key), ids = new Set(mine.map(bl => bl.id));
+    return JSON.stringify([D.recipes.length, mine, D.items.filter(i => ids.has(i.buildId))]);
+  };
+  const before = sig();
   const live = (order, at) => r.orders.has(`${order}@${at}`);
   learnRecipes(r.recipes, r.huts.flatMap(h => h.items.map(x => x.name)));
   for (const h of r.huts) {
@@ -481,18 +499,25 @@ function followBuilders(c, r) {
       D.builds.push(bl);
     } else if (h.items.length) followList(bl, h.items, bl.colonyId === c.id ? c.owner : ''); // empty: the server has restarted and the builder counts anew
     if (bl.game.end) { delete bl.game.end; delete bl.off; }
-    Object.assign(bl.game, { hut: h.hut, level: h.level, type: h.type, progress: h.progress, t: now });
+    seenAt.set(bl.id, now);
+    Object.assign(bl.game, { hut: h.hut, level: h.level, type: h.type, progress: h.progress });
+    if (!bl.game.t || now - bl.game.t > TOUCH_MS || sig() !== before) bl.game.t = now;
   }
   for (const bl of ours) {
     const g = bl.game;
-    if (g.end || live(g.order, g.at)) continue;
-    const left = bl.goals.reduce((a, x) => a + x.qty - (x.have || 0), 0);
-    const built = (/^(BUILD|UPGRADE)$/.test(g.type) && int(r.levels[g.at]) >= g.level) || g.progress >= 95 || !left;
-    g.end = built ? 'done' : now - g.t < 12e4 ? 'cancel' : 'gone'; // gone: it happened while nobody with the mod was near
+    if (g.end === 'done' || live(g.order, g.at)) continue;
+    const level = int(r.levels[g.at]), known = /^(BUILD|UPGRADE)$/.test(g.type) && level !== null;
+    if (g.end) { // the new level of a building may arrive after its order is gone
+      if (known && level >= g.level && now - g.t < TOUCH_MS) { g.end = 'done'; g.progress = 100; }
+      continue;
+    }
+    const built = known ? level >= g.level : g.progress >= 95 || bl.goals.every(x => x.qty <= (x.have || 0));
+    g.end = built ? 'done' : now - (seenAt.get(bl.id) || g.t) < 12e4 ? 'cancel' : 'gone'; // gone: it happened while nobody with the mod was near
     if (built) g.progress = 100;
     g.t = now;
     bl.off = true;
   }
+  return sig() !== before;
 }
 function undoRecipes(token) {
   const u = undos.get(token);
@@ -834,7 +859,7 @@ async function api(req, res, url) {
     if (origin) { try { if (new URL(origin).host !== req.headers.host) return err(res, 403, 'Чужой сайт'); } catch { return err(res, 403, 'Чужой сайт'); } }
   }
   let b = {};
-  if (m === 'POST' || m === 'PATCH') { try { b = await readJson(req); } catch { return err(res, 400, 'Плохой запрос'); } }
+  if (m === 'POST' || m === 'PATCH') { try { b = await readJson(req, p[0] === 'mod' && p[1] === 'builders' ? 2 ** 20 : undefined); } catch { return err(res, 400, 'Плохой запрос'); } }
 
   if (m === 'POST' && p[0] === 'register') {
     if (INVITE && String(b.invite || '').trim() !== INVITE) return err(res, 403, 'Неверный код приглашения');
@@ -912,8 +937,8 @@ async function api(req, res, url) {
     const r = readBuilders(b); if (r.error) return err(res, 400, r.error);
     const c = D.colonies.find(x => x.link?.key === r.key);
     if (!c || !(u.admin || c.owner === u.id || c.members.includes(u.id))) return ok({ status: 'unlinked' });
-    followBuilders(c, r);
-    save(); return ok({ status: 'linked' });
+    if (followBuilders(c, r)) save();
+    return ok({ status: 'linked' });
   }
 
   if (m === 'POST' && p[0] === 'password') {

@@ -35,7 +35,7 @@ export function CraftsPage() {
                 {editing === r.id ? <RecipeForm recipe={r} onSave={x => save(x, r.id)} onClose={() => setEditing('')} /> : (
                   <>
                     <ItemIcon name={r.name} size="sm" />
-                    <span className="recipe-text"><b>{r.name}</b> × {r.out} <span className="muted">← {r.from.map(f => `${f.name} ${f.qty}`).join(' + ')}</span></span>
+                    <span className="recipe-text"><b>{r.name}</b> × {r.out} <span className="muted">← {r.from.map(f => `${f.name} ${f.qty}`).join(' + ')}</span>{r.game && <> <span className="badge" title="Мод взял этот рецепт из игры">из игры</span></>}</span>
                     {d.isAdmin && (
                       <span className="recipe-tools">
                         <button type="button" className="btn ghost sm" onClick={() => setEditing(r.id)}>Изменить</button>

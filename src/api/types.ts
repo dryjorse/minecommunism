@@ -11,6 +11,8 @@ export interface Build {
   off?: boolean;
   /** things to craft; the server keeps raw-resource shares in line with them */
   goals: Goal[];
+  /** the list follows a builder of MineColonies, sent by the mod; `end` is absent while it is being built */
+  game?: { progress: number; t: number; end?: 'done' | 'cancel' | 'gone' };
   craft: Craft;
 }
 
@@ -19,6 +21,8 @@ export interface Goal extends Amount {
   id: string;
   /** how many are already crafted */
   made: number;
+  /** already in the builder's hut (builds that follow the game) */
+  have?: number;
 }
 
 /** goals broken down by the current recipes */
@@ -36,6 +40,8 @@ export interface Recipe {
   /** pieces per craft */
   out: number;
   from: Amount[];
+  /** brought from the game by the mod */
+  game?: boolean;
 }
 
 export interface Colony {
