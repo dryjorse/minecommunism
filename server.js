@@ -479,14 +479,37 @@ function followList(bl, items, heir) {
 }
 const seenAt = new Map(); // build id → when its order was last reported; bl.game.t moves less often, not to disturb everyone
 const TOUCH_MS = 5 * 60e3;
-/** Returns whether anything worth saving has changed. */
+const GAME_SAVE_MS = +process.env.GAME_SAVE_MS || 60e3;
+let gameSaved = 0, gamePending = false;
+/** A working builder changes the numbers every few seconds. What matters to the players goes out at once, the rest once a minute. */
+function saveFollowed(change) {
+  if (change === 'later') gamePending = true;
+  if (change !== 'now' && !(gamePending && Date.now() - gameSaved >= GAME_SAVE_MS)) return;
+  gameSaved = Date.now(); gamePending = false;
+  save();
+}
+/** The colony is no longer linked: what is left to bring becomes an ordinary list. */
+function letGo(c) {
+  for (const bl of D.builds) {
+    if (!byGameList(bl) || bl.game.key !== c.link?.key) continue;
+    bl.goals = bl.goals.map(({ item, have, ...g }) => ({ ...g, qty: g.qty - (have || 0) })).filter(g => g.qty > 0);
+    delete bl.game;
+    dropUndo(bl.id);
+  }
+}
+/** 'now': the players must see it; 'later': only the builder's own numbers moved; '': nothing new. */
 function followBuilders(c, r) {
   const now = Date.now(), ours = D.builds.filter(bl => bl.game?.key === r.key);
   const sig = () => {
     const mine = D.builds.filter(bl => bl.game?.key === r.key), ids = new Set(mine.map(bl => bl.id));
     return JSON.stringify([D.recipes.length, mine, D.items.filter(i => ids.has(i.buildId))]);
   };
-  const before = sig();
+  // what is left to bring, without how much of it is already placed
+  const plain = () => {
+    const mine = D.builds.filter(bl => bl.game?.key === r.key), ids = new Set(mine.map(bl => bl.id));
+    return JSON.stringify([D.recipes.length, mine.map(bl => [bl.id, bl.off, bl.game.end, bl.goals.filter(g => g.qty > (g.have || 0)).map(g => [g.name, g.qty - (g.have || 0), g.ready])]), D.items.filter(i => ids.has(i.buildId))]);
+  };
+  const before = sig(), wasPlain = plain();
   const live = (order, at) => r.orders.has(`${order}@${at}`);
   learnRecipes(r.recipes, r.huts.flatMap(h => h.items.map(x => x.name)));
   for (const h of r.huts) {
@@ -517,7 +540,7 @@ function followBuilders(c, r) {
     g.t = now;
     bl.off = true;
   }
-  return sig() !== before;
+  return plain() !== wasPlain ? 'now' : sig() !== before ? 'later' : '';
 }
 function undoRecipes(token) {
   const u = undos.get(token);
@@ -937,7 +960,7 @@ async function api(req, res, url) {
     const r = readBuilders(b); if (r.error) return err(res, 400, r.error);
     const c = D.colonies.find(x => x.link?.key === r.key);
     if (!c || !(u.admin || c.owner === u.id || c.members.includes(u.id))) return ok({ status: 'unlinked' });
-    if (followBuilders(c, r)) save();
+    saveFollowed(followBuilders(c, r));
     return ok({ status: 'linked' });
   }
 
@@ -1245,7 +1268,7 @@ async function api(req, res, url) {
       save(); return ok({ assigned: left.length });
     }
     const c = colony(p[1]); if (!c) return err(res, 404, 'Колония не найдена');
-    if (m === 'POST' && p[2] === 'unlink') { delete c.link; save(); return ok(); }
+    if (m === 'POST' && p[2] === 'unlink') { letGo(c); delete c.link; save(); return ok(); }
     if (m === 'PATCH' && !p[2]) {
       if (c.link && ('name' in b || 'owner' in b)) return err(res, 409, LINKED);
       if ('name' in b) {
@@ -1260,6 +1283,7 @@ async function api(req, res, url) {
     if (m === 'DELETE' && !p[2]) {
       // its builds would have nobody to belong to; making them shared would give away the secret
       if (D.builds.some(bl => bl.colonyId === c.id)) return err(res, 409, 'У колонии есть постройки. Сначала удалите их или передайте другой колонии.');
+      letGo(c);
       D.colonies = D.colonies.filter(x => x !== c); save(); return ok();
     }
   }

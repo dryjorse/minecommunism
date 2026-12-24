@@ -398,16 +398,17 @@ public class ChecklistScreen extends ManageScreen {
         big(fit(b.name, Math.round(tw / 1.4f)), x + 10, y, 1.4f, ink, false);
         y += 15;
         if (b.desc != null && !b.desc.isEmpty()) y = wrap(b.desc, x + 10, y, cw - 20, mut) + 1;
-        if (b.led()) y = wrap("Из MineColonies: построено " + b.game.progress + "%, список ведёт строитель. Данные на " + clock(b.game.t) + ".", x + 10, y, cw - 20, mid) + 1;
+        if (b.led()) y = wrap("Из MineColonies: построено " + b.game.progress + "%, список ведёт строитель. " + age(b.game.t), x + 10, y, cw - 20, mid) + 1;
         if (b.off) y = wrap((b.game == null || b.game.end == null ? "Неактивна" : b.game.end.equals("done") ? "Построено" : b.game.end.equals("cancel") ? "Отменено" : "Заказ закрыт") + ": её ресурсов нет в заданиях, отмечать собранное нельзя.", x + 10, y, cw - 20, mid) + 1;
         bar(x + 10, y, cw - 20, 7, p);
         textFit(summary(b, its), x + 10, y + 11, cw - 20, mut);
         return y + 20;
     }
 
-    private static String clock(double t) {
-        var z = java.time.Instant.ofEpochMilli((long) t).atZone(java.time.ZoneId.systemDefault());
-        return z.format(java.time.format.DateTimeFormatter.ofPattern(z.toLocalDate().equals(java.time.LocalDate.now()) ? "HH:mm" : "dd.MM, HH:mm"));
+    /** How old the numbers are. Not a time of day: Java's time zone may differ from the computer's. The site moves `t` once in five minutes. */
+    private static String age(double t) {
+        long m = Math.max(0, (System.currentTimeMillis() - (long) t) / 60_000);
+        return m < 6 ? "Обновлено только что." : m < 90 ? "Обновлено " + m + " мин назад." : m < 36 * 60 ? "Обновлено " + Math.round(m / 60f) + " ч назад." : "Обновлено " + Math.round(m / 1440f) + " дн. назад.";
     }
 
     private int build(Model.Build b, int x, int y, int cw) {
