@@ -242,17 +242,19 @@ function publicState(u) {
 }
 
 // ---------- who sees and manages what
-// A build with a colonyId is secret: only that colony and the admin get it. Without one it is shared by everyone signed in.
+// A build with a colonyId is secret: only that colony, the admin and the build's helpers get it. Without one it is shared by everyone signed in.
+// bl.helpers: players from outside the colony, invited to this one build by whoever manages it.
 // Every endpoint that touches a build or a share must go through canSee / canManage.
 const inColony = (bl, pid) => !bl.colonyId || !!colony(bl.colonyId)?.members.includes(pid);
-const canSee = (u, bl) => !!u && !!bl && (!!u.admin || inColony(bl, u.id));
+const partOf = (bl, pid) => inColony(bl, pid) || !!bl.helpers?.includes(pid);
+const canSee = (u, bl) => !!u && !!bl && (!!u.admin || partOf(bl, u.id));
 /** who marks crafted things: whoever manages the build, and its members */
 const canMark = (u, bl) => canManage(u, bl) || (canSee(u, bl) && (bl.members || []).includes(u.id));
 /** `off`: an inactive build. Its shares and marks stay as they are, nobody marks or takes anything, and tasks leave it out. */
 const OFF = 'Постройка неактивна, отмечать нельзя';
 const canManage = (u, bl) => !!u && !!bl && (!!u.admin || (!!bl.colonyId && colony(bl.colonyId)?.owner === u.id));
 /** may this player hold shares of the build */
-const eligible = (bl, pid) => !!user(pid) && inColony(bl, pid);
+const eligible = (bl, pid) => !!user(pid) && partOf(bl, pid);
 function visibleTo(u) {
   const seen = D.builds.filter(bl => canSee(u, bl)), ids = new Set(seen.map(bl => bl.id));
   const builds = seen.map(({ craftRoots, game, ...bl }) => {
@@ -639,8 +641,16 @@ function readRecipe(b, self) {
 const STACK = 64;
 const players = () => D.users.filter(u => !u.admin).map(u => u.id);
 const membersOf = bl => (bl.members || []).filter(pid => eligible(bl, pid));
+/** Someone from outside the colony becomes a helper: callers check that whoever adds them manages the build. */
 function addMember(bl, pid) {
-  if (pid && user(pid) && !(bl.members || []).includes(pid)) bl.members = [...(bl.members || []), pid];
+  if (!pid || !user(pid)) return;
+  if (!partOf(bl, pid)) bl.helpers = [...(bl.helpers || []), pid];
+  if (!(bl.members || []).includes(pid)) bl.members = [...(bl.members || []), pid];
+}
+function dropHelper(bl, pid) {
+  if (!bl.helpers) return;
+  bl.helpers = bl.helpers.filter(x => x !== pid);
+  if (!bl.helpers.length) delete bl.helpers;
 }
 // fields added after the first release
 function migrateData() {
@@ -848,7 +858,7 @@ function dropUndo(bid) {
 }
 function snapshot(bl) {
   const token = crypto.randomBytes(8).toString('hex');
-  undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], goals: structuredClone(bl.goals), craftRoots: bl.craftRoots, items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
+  undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], helpers: bl.helpers, goals: structuredClone(bl.goals), craftRoots: bl.craftRoots, items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
   for (const [k, u] of undos) if (Date.now() - u.t > UNDO_MS) undos.delete(k);
   return token;
 }
@@ -871,6 +881,7 @@ function putBack(bl, u) {
   const back = u.items.map(i => { const c = now.get(i.id); return c && c.gathered !== u.after?.get(i.id) ? { ...i, gathered: c.gathered, done: c.done } : i; });
   D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
   const made = new Map(bl.goals.filter(g => g.made !== u.after?.get(g.id)).map(g => [g.id, g.made]));
+  if ('helpers' in u) { if (u.helpers) bl.helpers = u.helpers; else delete bl.helpers; }
   bl.members = u.members; bl.goals = u.goals.map(g => ({ ...g, made: made.get(g.id) ?? g.made })); bl.craftRoots = u.craftRoots;
 }
 
@@ -1051,6 +1062,7 @@ async function api(req, res, url) {
         if (!u.admin) return err(res, 403, 'Передать постройку может только админ');
         const c = b.colonyId ? colony(b.colonyId) : null; if (b.colonyId && !c) return err(res, 404, 'Колония не найдена');
         bl.colonyId = c ? c.id : '';
+        delete bl.helpers; // they were invited by the colony that had it
         dropOutsiders(bl);
         if (c && !bl.members.length) bl.members = [...c.members];
       }
@@ -1071,7 +1083,7 @@ async function api(req, res, url) {
       save(); return ok({ assigned: r.assigned, undo: token });
     }
     if (m === 'POST' && p[2] === 'members' && !p[3]) {
-      const pid = String(b.playerId || ''); if (!eligible(bl, pid)) return err(res, 400, 'Этого игрока нет в колонии');
+      const pid = String(b.playerId || ''); if (!user(pid)) return err(res, 400, 'Игрок не найден');
       addMember(bl, pid); save(); return ok();
     }
     if (p[2] === 'goals') {
@@ -1080,7 +1092,7 @@ async function api(req, res, url) {
       if (m === 'POST' && !g) {
         const qty = int(b.qty), name = str(b.name, 1, 60);
         if (!qty || !name) return err(res, 400, 'Укажите вещь и количество');
-        const e = addGoal(bl, name, qty, b.assignee && eligible(bl, b.assignee) ? b.assignee : ''); if (e) return err(res, 400, e);
+        const e = addGoal(bl, name, qty, user(b.assignee) ? b.assignee : ''); if (e) return err(res, 400, e);
         save(); return ok();
       }
       if (g && (m === 'DELETE' || m === 'PATCH')) {
@@ -1138,6 +1150,7 @@ async function api(req, res, url) {
       const pid = p[3];
       const token = snapshot(bl);
       bl.members = (bl.members || []).filter(x => x !== pid);
+      dropHelper(bl, pid);
       let freed = 0;
       for (const i of D.items) if (i.buildId === bl.id && i.assignee === pid && !i.done) { i.assignee = ''; freed++; }
       save(); return ok({ freed, undo: token });
@@ -1154,7 +1167,7 @@ async function api(req, res, url) {
     const resource = str(b.resource, 1, 60), needed = int(b.needed);
     if (!resource || !needed) return err(res, 400, 'Укажите ресурс и количество');
     if (byGameList(bl)) return err(res, 409, GAME);
-    const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
+    const assignee = user(b.assignee) ? b.assignee : '';
     const e = addGoal(bl, resource, needed, assignee); if (e) return err(res, 400, e);
     save(); return ok();
   }
@@ -1164,13 +1177,13 @@ async function api(req, res, url) {
     // the shares follow the goals: amounts and names change there
     if ((m === 'DELETE' && !p[2]) || 'needed' in b || 'resource' in b) return err(res, 400, 'Это меняется вверху, в списке «Нужно для постройки»');
     if (m === 'PATCH' && !p[2]) {
-      if ('assignee' in b) { if (b.assignee && !eligible(bl, b.assignee)) return err(res, 400, 'Этого игрока нет в колонии'); i.assignee = b.assignee || ''; addMember(bl, i.assignee); }
+      if ('assignee' in b) { if (b.assignee && !user(b.assignee)) return err(res, 400, 'Игрок не найден'); i.assignee = b.assignee || ''; addMember(bl, i.assignee); }
       save(); return ok();
     }
     if (m === 'POST' && p[2] === 'split') { const e = splitItem(i); if (e) return err(res, 400, e); save(); return ok(); }
     if (m === 'POST' && p[2] === 'carve') {
       const amount = int(b.amount); if (amount === null) return err(res, 400, 'Плохое число');
-      const assignee = b.assignee && eligible(bl, b.assignee) ? b.assignee : '';
+      const assignee = user(b.assignee) ? b.assignee : '';
       const e = carveItem(i, amount, assignee); if (e) return err(res, 400, e);
       addMember(bl, assignee); save(); return ok();
     }
@@ -1313,7 +1326,7 @@ async function api(req, res, url) {
     if (m === 'DELETE' && !p[2]) {
       if (x.admin) return err(res, 400, 'Админа удалить нельзя');
       for (const i of D.items) if (i.assignee === x.id) i.assignee = '';
-      for (const bl of D.builds) if (bl.members) bl.members = bl.members.filter(pid => pid !== x.id);
+      for (const bl of D.builds) { if (bl.members) bl.members = bl.members.filter(pid => pid !== x.id); dropHelper(bl, x.id); }
       leaveColonies(x.id);
       D.users = D.users.filter(y => y !== x);
       D.requests = D.requests.filter(r => r.by !== x.id);

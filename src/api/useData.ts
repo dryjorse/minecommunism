@@ -13,7 +13,7 @@ export interface Data extends AppState {
   canManage: (buildId: string) => boolean;
   /** may the viewer mark crafted things: who manages the build, and its members */
   canMark: (b: Build) => boolean;
-  /** may this player hold shares of the build */
+  /** may this player see the build and hold its shares; whoever manages it can make anyone else a helper */
   eligible: (b: Build, playerId: string) => boolean;
   /** shares of active builds: what counts as tasks */
   tasks: Item[];
@@ -45,7 +45,7 @@ export function useData() {
       canManage,
       tasks: s.items.filter(i => !buildById.get(i.buildId)?.off),
       canMark: b => !!s.me && !b.off && (canManage(b.id) || b.members.includes(s.me.id)),
-      eligible: (b, pid) => !b.colonyId || !!colonyById.get(b.colonyId)?.members.includes(pid),
+      eligible: (b, pid) => !b.colonyId || !!colonyById.get(b.colonyId)?.members.includes(pid) || !!b.helpers?.includes(pid),
       ownerOf,
       canProgress: i => !!s.me && !buildById.get(i.buildId)?.off && !!ownerOf(i) && (canManage(i.buildId) || ownerOf(i) === s.me.id),
     };

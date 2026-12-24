@@ -60,6 +60,8 @@ public final class Model {
         /** inactive: left out of tasks, nothing can be marked or taken */
         public boolean off;
         public List<String> members;
+        /** from outside the colony, invited to this build only; null when there are none */
+        public List<String> helpers;
         public List<Goal> goals;
         public Craft craft;
         public Game game;

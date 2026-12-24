@@ -53,7 +53,7 @@ abstract class ManageScreen extends Ui {
     Model.Colony colony(String id) { return s.colonies.stream().filter(c -> c.id.equals(id)).findFirst().orElse(null); }
     boolean eligible(Model.Build b, String playerId) {
         Model.Colony c = colony(b.colonyId);
-        return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(playerId);
+        return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(playerId) || b.helpers != null && b.helpers.contains(playerId);
     }
     /** Shares of active builds: what counts as tasks. */
     List<Model.Item> activeItems() {
@@ -169,13 +169,15 @@ abstract class ManageScreen extends Ui {
             confirm(id, "×", "Убрать?", f.x + nw, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/members/" + p.id, null,
                     r -> p.name + ": больше не участник" + (r.freed > 0 ? ", свободных долей: " + r.freed : ""), null));
         }
-        List<Model.Player> others = s.players.stream().filter(p -> !b.members.contains(p.id) && eligible(b, p.id)).sorted(Comparator.comparing(p -> p.name, String.CASE_INSENSITIVE_ORDER)).toList();
+        List<Model.Player> others = s.players.stream().filter(p -> !b.members.contains(p.id)).sorted(Comparator.comparing((Model.Player p) -> !eligible(b, p.id)).thenComparing(p -> p.name, String.CASE_INSENSITIVE_ORDER)).toList();
         if (!others.isEmpty()) {
             f.place(buttonWidth("+ игрок"));
-            button("+ игрок", f.x, f.y, Look.PLAIN, !working, () -> pick("Добавить в постройку", others.stream().map(p -> new Option(p.name + (p.admin ? " (админ)" : ""), true,
-                    () -> run("POST", "/api/builds/" + b.id + "/members", Map.of("playerId", p.id), r -> p.name + ": теперь участник", null))).toList()));
+            button("+ игрок", f.x, f.y, Look.PLAIN, !working, () -> pick("Добавить в постройку", others.stream().map(p -> new Option(p.name + (!eligible(b, p.id) ? " (не из колонии, станет помощником)" : p.admin ? " (админ)" : ""), eligible(b, p.id),
+                    () -> run("POST", "/api/builds/" + b.id + "/members", Map.of("playerId", p.id), r -> p.name + (eligible(b, p.id) ? ": теперь участник" : ": теперь помощник"), null))).toList()));
         }
-        return f.y + BTN_H;
+        Model.Colony c = colony(b.colonyId);
+        if (c == null || c.missing == null || c.missing.isEmpty()) return f.y + BTN_H;
+        return wrap("Нет в списке: " + String.join(", ", c.missing) + ". Ещё не заходили на сайт или в мод под этим ником.", x, f.y + BTN_H + 3, cw, mut);
     }
 
     void pickAssignee(Model.Build b, String title, Consumer<String> chosen) {
@@ -183,6 +185,7 @@ abstract class ManageScreen extends Ui {
         o.add(new Option("— никто —", false, () -> chosen.accept("")));
         for (Model.Player p : s.players) if (b.members.contains(p.id)) o.add(new Option(p.name, true, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && eligible(b, p.id)) o.add(new Option(p.name + " (станет участником)", false, () -> chosen.accept(p.id)));
+        for (Model.Player p : s.players) if (!b.members.contains(p.id) && !eligible(b, p.id)) o.add(new Option(p.name + " (не из колонии, станет помощником)", false, () -> chosen.accept(p.id)));
         pick(title, o);
     }
 
@@ -218,7 +221,7 @@ abstract class ManageScreen extends Ui {
         big("Добавить предмет", x, y, 1.2f, ink, false);
         y += 14;
         boolean recipe = crafted.contains(Names.key(field("add.name")));
-        Model.Player who = recipe || !eligible(b, assignee) ? null : playerById.get(assignee);
+        Model.Player who = recipe ? null : playerById.get(assignee);
         String unit = stacks ? "стаков" : "шт.", to = (who == null ? "— никто —" : who.name) + " ▾";
         Runnable add = () -> {
             String name = field("add.name");

@@ -199,7 +199,7 @@ public final class Store {
         for (Model.Build b : server.builds) {
             if (b.goals.stream().noneMatch(g -> drafts.containsKey(g.id))) { s.builds.add(b); continue; }
             Model.Build c = new Model.Build();
-            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.craft = b.craft; c.game = b.game;
+            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.helpers = b.helpers; c.craft = b.craft; c.game = b.game;
             c.goals = new ArrayList<>();
             for (Model.Goal g : b.goals) {
                 Model.Goal x = new Model.Goal();

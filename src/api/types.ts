@@ -5,7 +5,9 @@ export interface Build {
   created: number;
   /** player ids taking part in this build */
   members: string[];
-  /** '' = shared by everyone signed in; otherwise only this colony and the admin receive it */
+  /** players from outside the colony, invited to this build only */
+  helpers?: string[];
+  /** '' = shared by everyone signed in; otherwise only this colony, the helpers and the admin receive it */
   colonyId: string;
   /** inactive: left out of tasks, nothing can be marked or taken */
   off?: boolean;
