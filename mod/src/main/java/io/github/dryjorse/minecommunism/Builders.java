@@ -50,7 +50,9 @@ final class Builders {
     }
 
     /** One hut for the resource scroll: its report, or why there is none. `soon`: the numbers may still be on their way. */
-    record Look(Report report, String why, boolean soon) {}
+    record Look(Report report, String why, boolean soon, String log) {
+        Look(Report report, String why, boolean soon) { this(report, why, soon, null); }
+    }
 
     static Look scroll(Scroll.Target t, String nick, Model.State site) {
         Minecraft mc = Minecraft.getInstance();
@@ -81,9 +83,17 @@ final class Builders {
             for (IColonyView c : IColonyManager.getInstance().getColonyViews(player.level())) {
                 if (c.getID() != t.colony() || !c.getDimension().equals(player.level().dimension())) continue;
                 if (!member(c, nick)) return new Look(null, "вы не состоите в этой колонии.", true);
+                // MineColonies' own window shows old numbers there too: they could bring a finished build back
+                if (!c.isCoordInColony(player.level(), player.blockPosition())) return new Look(null, "вдали от колонии игра показывает старые числа. Подойдите к колонии и откройте свиток ещё раз.", false);
                 if (!(c.getClientBuildingManager().getBuildings().get(t.hut()) instanceof IBuildingView b)) break;
                 IWorkOrderView o = order(c, b);
-                if (o == null) return new Look(null, "у этого строителя сейчас нет заказа.", true);
+                if (o == null) {
+                    BuildingResourcesModuleView m = b.getModuleViewByType(BuildingResourcesModuleView.class);
+                    if (m == null || m.getResources().isEmpty()) return new Look(null, "у этого строителя сейчас нет заказа.", true);
+                    StringBuilder all = new StringBuilder();
+                    for (IWorkOrderView x : c.getWorkOrders()) all.append(' ').append(x.getID()).append(" by ").append(x.getClaimedBy());
+                    return new Look(null, "не удалось понять, какой заказ строит этот строитель. Пришлите админу файл logs/latest.log.", true, "hut " + b.getPosition() + " works on order " + m.getWorkOrderId() + ", the colony has:" + all);
+                }
                 List<ItemStack> wanted = new ArrayList<>();
                 Hut h = hut(b, o, site, wanted);
                 if (h.items().isEmpty()) return new Look(null, "строитель ещё не посчитал ресурсы. Подождите, пока он возьмётся за стройку, и откройте свиток ещё раз.", true);
@@ -92,18 +102,15 @@ final class Builders {
             return new Look(null, "игра не нашла хижину этого строителя. Подойдите к колонии.", true);
         }
 
-        /** What the builder of this hut works on. MineColonies does not always tell; then it is the only order the hut has taken. */
+        /** What the builder of this hut works on. MineColonies does not always tell; then, as in its own scroll, the most important order the hut has taken. */
         private static IWorkOrderView order(IColonyView c, IBuildingView b) {
             BuildingResourcesModuleView m = b.getModuleViewByType(BuildingResourcesModuleView.class);
             if (m == null) return null;
-            if (m.getWorkOrderId() >= 0) return c.getWorkOrder(m.getWorkOrderId());
-            IWorkOrderView only = null;
-            for (IWorkOrderView o : c.getWorkOrders()) {
-                if (!b.getPosition().equals(o.getClaimedBy())) continue;
-                if (only != null) return null;
-                only = o;
-            }
-            return only;
+            IWorkOrderView best = m.getWorkOrderId() < 0 ? null : c.getWorkOrder(m.getWorkOrderId());
+            if (best != null) return best;
+            for (IWorkOrderView o : c.getWorkOrders())
+                if (b.getPosition().equals(o.getClaimedBy()) && (best == null || o.getPriority() > best.getPriority())) best = o;
+            return best;
         }
 
         private static Hut hut(IBuildingView b, IWorkOrderView o, Model.State site, List<ItemStack> wanted) {

@@ -10,5 +10,6 @@ public interface IWorkOrderView {
     BlockPos getLocation();
     /** the hut of the builder who took it */
     BlockPos getClaimedBy();
+    int getPriority();
     Component getDisplayName();
 }

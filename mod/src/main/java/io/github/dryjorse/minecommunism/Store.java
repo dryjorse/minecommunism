@@ -312,7 +312,9 @@ public final class Store {
         Ask(Scroll.Target t) { target = t; }
     }
     private Ask ask;
-    private boolean scrolling;
+    private static final String WAKING = "Сайт просыпается, это займёт до минуты. Список отправится сам.";
+    private boolean scrolling, waking;
+    private long scrolledAt;
 
     void scroll(Scroll.Target t) {
         if (scrolling || ask != null && ask.target.equals(t)) return;
@@ -321,13 +323,17 @@ public final class Store {
 
     private void sendScroll() {
         Ask k = ask;
+        // a signed-in player may come back to a site that has fallen asleep meanwhile
+        if (scrolling && !waking && System.currentTimeMillis() - scrolledAt > 4_000) { waking = true; Scroll.say(WAKING); }
         if (k == null || scrolling) return;
         if (k.level != Minecraft.getInstance().level) { ask = null; return; }
         long age = System.currentTimeMillis() - k.since;
         if (age < FRESH_MS) return; // the window has just asked the server for the newest numbers
         Builders.Look look = Builders.scroll(k.target, nick(), server == null ? NO_SITE : server);
         if (look.report() == null) {
-            if (!look.soon() || age > WAIT_MS) fail(look.why());
+            if (look.soon() && age <= WAIT_MS) return;
+            if (look.log() != null) MineCommunism.LOG.warn("Resource scroll: {}", look.log());
+            fail(look.why());
             return;
         }
         sameAccount();
@@ -335,14 +341,14 @@ public final class Store {
             if (phase != Phase.CONNECTING && phase != Phase.FAILED) { fail("сначала войдите: откройте окно мода (клавиша " + MineCommunism.key() + ")."); return; }
             if (!busy && !k.tried) { k.tried = true; connect(); }
             else if (!busy && phase == Phase.FAILED) { fail(message); return; }
-            if (!k.slow && age > 4_000) { k.slow = true; Scroll.say("Сайт просыпается, это займёт до минуты. Список отправится сам."); }
+            if (!k.slow && age > 4_000) { k.slow = true; Scroll.say(WAKING); }
             if (age > SIGN_IN_MS) fail("сайт не отвечает. Попробуйте позже.");
             return;
         }
         Api a = api;
         long n = ++asked;
         String key = look.report().key();
-        ask = null; scrolling = true;
+        ask = null; scrolling = true; waking = k.slow; scrolledAt = System.currentTimeMillis();
         a.send("POST", "/api/mod/scroll", look.report()).whenComplete((s, e) -> main(() -> {
             scrolling = false;
             if (a != api || phase != Phase.READY) return;

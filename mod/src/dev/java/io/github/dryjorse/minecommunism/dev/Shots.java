@@ -29,7 +29,7 @@ import java.util.List;
  * tab MY|BUILDS|CRAFTS|PLAYERS | on LABEL (clicks a visible button, option or field) | clip FILE, saveclip FILE (clipboard)
  * colony NAME NICK:RANK... (founds a MineColonies colony, or adds the players to it; ranks: 1 officer, 2 friend, 3 neutral, 4 hostile)
  * builder (places a builder's hut near the player and hires a citizen) | order (the hut is ordered to be built) | cancel (the order is dropped)
- * scroll give|air|ground (a resource scroll bound to the hut; then used through the real client) | leave (closes a window)
+ * scroll give|air|ground (a resource scroll bound to the hut; then used through the real client) | leave (closes a window) | blur on|off (hides the current order's number)
  * hut ITEM N (puts things into the hut) | dump (logs what the client knows about builders)
  * world (creates and enters a flat world) | press CODE (through the game's own keyboard handler)
  */
@@ -52,6 +52,7 @@ public final class Shots {
             open(mc);
         }
         if (mc.screen instanceof net.minecraft.client.gui.screens.PauseScreen) mc.setScreen(null); // the window lost focus: the game must go on
+        if (blur && mc.level != null) blur(mc);
         if (wait-- > 0) return;
         if (at >= script.size()) { mc.stop(); return; }
         String line = script.get(at++).trim();
@@ -110,6 +111,7 @@ public final class Shots {
                     mc.gameMode.useItemOn(mc.player, hand, new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(below), net.minecraft.core.Direction.UP, below, false));
                 } else mc.gameMode.useItem(mc.player, hand);
             }
+            case "blur" -> blur = a.equals("on");
             case "leave" -> mc.setScreen(null);
             case "dump" -> { try { dump(mc); } catch (Exception x) { MineCommunism.LOG.error("[shots] dump", x); } }
             default -> { }
@@ -132,6 +134,18 @@ public final class Shots {
             }
             MineCommunism.LOG.info("[shots] colony {} ready", founded);
         } catch (Exception e) { MineCommunism.LOG.error("[shots] colony", e); }
+    }
+    private static boolean blur;
+    /** As if MineColonies named an order the client does not know. */
+    private static void blur(Minecraft mc) throws Exception {
+        for (Object c : (Iterable<?>) call(call(Class.forName("com.minecolonies.api.colony.IColonyManager"), "getInstance"), "getColonyViews", mc.level))
+            for (Object b : ((java.util.Map<?, ?>) call(call(c, "getClientBuildingManager"), "getBuildings")).values()) {
+                Object v = call(b, "getModuleViewByType", Class.forName("com.minecolonies.core.colony.buildings.moduleviews.BuildingResourcesModuleView"));
+                if (v == null) continue;
+                var f = v.getClass().getDeclaredField("workOrderId");
+                f.setAccessible(true);
+                f.setInt(v, 999);
+            }
     }
     private static String folder;
     private static Object founded, hut;
