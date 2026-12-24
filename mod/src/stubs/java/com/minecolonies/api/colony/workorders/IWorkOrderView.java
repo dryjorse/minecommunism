@@ -8,5 +8,7 @@ public interface IWorkOrderView {
     int getTargetLevel();
     WorkOrderType getWorkOrderType();
     BlockPos getLocation();
+    /** the hut of the builder who took it */
+    BlockPos getClaimedBy();
     Component getDisplayName();
 }

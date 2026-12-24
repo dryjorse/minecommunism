@@ -38,6 +38,8 @@ final class Api {
     final String base, nick, secret;
 
     Api(String base, String nick) {
+        // Forge must see these classes first on the game's own thread: on the web client's threads it cannot find their parents
+        GSON.getAdapter(Model.State.class);
         this.base = base.replaceAll("/+$", "");
         this.nick = nick;
         this.secret = secret(URI.create(this.base).getAuthority() + "|" + nick.toLowerCase(Locale.ROOT));

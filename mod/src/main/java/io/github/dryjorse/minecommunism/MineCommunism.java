@@ -6,6 +6,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.common.MinecraftForge;
@@ -38,6 +39,9 @@ public class MineCommunism {
         if (FMLEnvironment.dist == Dist.CLIENT) Client.init();
     }
 
+    /** The key that opens the window, as the player sees it. */
+    static String key() { return Client.OPEN.getTranslatedKeyMessage().getString(); }
+
     /** Kept apart so a dedicated server never loads client classes. */
     private static final class Client {
         private static final KeyMapping OPEN = new KeyMapping("key.minecommunism.open", KeyConflictContext.IN_GAME,
@@ -46,6 +50,7 @@ public class MineCommunism {
         static void init() {
             ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, SPEC);
             FMLJavaModLoadingContext.get().getModEventBus().addListener((RegisterKeyMappingsEvent e) -> e.register(OPEN));
+            MinecraftForge.EVENT_BUS.addListener((ScreenEvent.Opening e) -> Scroll.opening(e.getNewScreen()));
             MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent e) -> {
                 if (e.phase != TickEvent.Phase.END) return;
                 Store.get().tick();

@@ -14,6 +14,8 @@ public final class Model {
         /** only in the answer to an action */
         public String undo, created;
         public int assigned, freed;
+        /** only in the answer to a resource scroll */
+        public Scrolled scroll;
         public Me me;
         public boolean invite;
         public List<Build> builds;
@@ -29,6 +31,9 @@ public final class Model {
             return builds != null && items != null && colonies != null && recipes != null && players != null && icons != null;
         }
     }
+
+    /** What became of the build: an error, or how many raw resources are left to gather. */
+    public static class Scrolled { public String name, error; public int left; public boolean off, fresh; }
 
     public static class Me { public String id, name; public boolean admin; }
 

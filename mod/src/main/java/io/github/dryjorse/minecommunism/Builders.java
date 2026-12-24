@@ -49,6 +49,21 @@ final class Builders {
         }
     }
 
+    /** One hut for the resource scroll: its report, or why there is none. `soon`: the numbers may still be on their way. */
+    record Look(Report report, String why, boolean soon) {}
+
+    static Look scroll(Scroll.Target t, String nick, Model.State site) {
+        Minecraft mc = Minecraft.getInstance();
+        String server = Colonies.server();
+        if (server.isEmpty()) return new Look(null, "свиток работает только на сервере, не в одиночном мире.", false);
+        if (broken || mc.level == null || mc.player == null) return new Look(null, "не получилось прочитать данные MineColonies.", false);
+        try { return Reader.scroll(t, mc.player, server, nick, site); }
+        catch (RuntimeException | LinkageError e) {
+            MineCommunism.LOG.warn("Cannot read the builder of a resource scroll", e);
+            return new Look(null, "не получилось прочитать данные MineColonies.", false);
+        }
+    }
+
     private static String at(BlockPos p) { return p.getX() + "," + p.getY() + "," + p.getZ(); }
 
     /** Kept apart so MineColonies' classes are touched only when it is installed. */
@@ -60,6 +75,49 @@ final class Builders {
                 return report(c, player, server, site, refresh);
             }
             return null;
+        }
+
+        static Look scroll(Scroll.Target t, LocalPlayer player, String server, String nick, Model.State site) {
+            for (IColonyView c : IColonyManager.getInstance().getColonyViews(player.level())) {
+                if (c.getID() != t.colony() || !c.getDimension().equals(player.level().dimension())) continue;
+                if (!member(c, nick)) return new Look(null, "вы не состоите в этой колонии.", true);
+                if (!(c.getClientBuildingManager().getBuildings().get(t.hut()) instanceof IBuildingView b)) break;
+                IWorkOrderView o = order(c, b);
+                if (o == null) return new Look(null, "у этого строителя сейчас нет заказа.", true);
+                List<ItemStack> wanted = new ArrayList<>();
+                Hut h = hut(b, o, site, wanted);
+                if (h.items().isEmpty()) return new Look(null, "строитель ещё не посчитал ресурсы. Подождите, пока он возьмётся за стройку, и откройте свиток ещё раз.", true);
+                return new Look(new Report(server, c.getDimension().location().toString(), c.getID(), List.of(o.getID() + "@" + at(o.getLocation())), List.of(h), Map.of(), GameRecipes.forThings(wanted, site.recipes, player.level())), null, false);
+            }
+            return new Look(null, "игра не нашла хижину этого строителя. Подойдите к колонии.", true);
+        }
+
+        /** What the builder of this hut works on. MineColonies does not always tell; then it is the only order the hut has taken. */
+        private static IWorkOrderView order(IColonyView c, IBuildingView b) {
+            BuildingResourcesModuleView m = b.getModuleViewByType(BuildingResourcesModuleView.class);
+            if (m == null) return null;
+            if (m.getWorkOrderId() >= 0) return c.getWorkOrder(m.getWorkOrderId());
+            IWorkOrderView only = null;
+            for (IWorkOrderView o : c.getWorkOrders()) {
+                if (!b.getPosition().equals(o.getClaimedBy())) continue;
+                if (only != null) return null;
+                only = o;
+            }
+            return only;
+        }
+
+        private static Hut hut(IBuildingView b, IWorkOrderView o, Model.State site, List<ItemStack> wanted) {
+            BuildingResourcesModuleView m = b.getModuleViewByType(BuildingResourcesModuleView.class);
+            List<Thing> things = new ArrayList<>();
+            for (BuildingBuilderResource r : m.getResources().values()) {
+                ItemStack s = r.getItemStack();
+                if (s.isEmpty() || r.getAmount() <= 0 || things.size() >= MAX_THINGS) continue;
+                int need = Math.min(MAX_COUNT, r.getAmount());
+                things.add(new Thing(Names.id(s), Names.of(s, site.recipes), need, Math.max(0, Math.min(need, r.getAvailable()))));
+                wanted.add(s);
+            }
+            things.sort(java.util.Comparator.comparing(Thing::item));
+            return new Hut(at(b.getPosition()), at(o.getLocation()), o.getID(), Math.max(0, o.getTargetLevel()), o.getWorkOrderType().name(), title(o), Math.max(0, Math.min(100, m.getProgress())), things);
         }
 
         private static boolean member(IColonyView c, String nick) {
@@ -82,19 +140,9 @@ final class Builders {
             for (Object x : buildings.values()) {
                 if (!(x instanceof IBuildingView b)) continue;
                 levels.put(at(b.getPosition()), b.getBuildingLevel());
-                BuildingResourcesModuleView m = b.getModuleViewByType(BuildingResourcesModuleView.class);
-                IWorkOrderView o = m == null || m.getWorkOrderId() < 0 ? null : c.getWorkOrder(m.getWorkOrderId());
+                IWorkOrderView o = order(c, b);
                 if (o == null || huts.size() >= MAX_HUTS) continue;
-                List<Thing> things = new ArrayList<>();
-                for (BuildingBuilderResource r : m.getResources().values()) {
-                    ItemStack s = r.getItemStack();
-                    if (s.isEmpty() || r.getAmount() <= 0 || things.size() >= MAX_THINGS) continue;
-                    int need = Math.min(MAX_COUNT, r.getAmount());
-                    things.add(new Thing(Names.id(s), Names.of(s, site.recipes), need, Math.max(0, Math.min(need, r.getAvailable()))));
-                    wanted.add(s);
-                }
-                things.sort(java.util.Comparator.comparing(Thing::item));
-                huts.add(new Hut(at(b.getPosition()), at(o.getLocation()), o.getID(), Math.max(0, o.getTargetLevel()), o.getWorkOrderType().name(), title(o), Math.max(0, Math.min(100, m.getProgress())), things));
+                huts.add(hut(b, o, site, wanted));
                 // the game sends a hut's numbers by itself only now and then; this is what MineColonies' own window does
                 if (may) Network.getNetwork().sendToServer(new MarkBuildingDirtyMessage(b));
             }

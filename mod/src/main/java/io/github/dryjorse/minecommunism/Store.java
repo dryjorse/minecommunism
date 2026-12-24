@@ -225,6 +225,7 @@ public final class Store {
     /** Runs every client tick, also while the window is closed, so nothing marked is lost. */
     void tick() {
         if (++ticks % 40 == 0) { reportColonies(); reportBuilders(); }
+        if (ticks % 10 == 0) sendScroll();
         if (phase != Phase.READY || drafts.isEmpty()) return;
         long now = System.currentTimeMillis();
         for (var e : List.copyOf(drafts.entrySet())) {
@@ -298,6 +299,82 @@ public final class Store {
     /** Sign in without the window; whatever needs the player's answer waits for it. */
     private void quietly(long now) {
         if (!busy && !open && now >= retry && (api == null || phase == Phase.FAILED)) { retry = now + 120_000; connect(); }
+    }
+
+    // ---------- the resource scroll: its builder's list goes to the site at once, the outcome to the chat
+
+    private static final long FRESH_MS = 1_000, WAIT_MS = 6_000, SIGN_IN_MS = 120_000;
+    private static final class Ask {
+        final Scroll.Target target;
+        final Object level = Minecraft.getInstance().level;
+        final long since = System.currentTimeMillis();
+        boolean tried, slow;
+        Ask(Scroll.Target t) { target = t; }
+    }
+    private Ask ask;
+    private boolean scrolling;
+
+    void scroll(Scroll.Target t) {
+        if (scrolling || ask != null && ask.target.equals(t)) return;
+        ask = new Ask(t);
+    }
+
+    private void sendScroll() {
+        Ask k = ask;
+        if (k == null || scrolling) return;
+        if (k.level != Minecraft.getInstance().level) { ask = null; return; }
+        long age = System.currentTimeMillis() - k.since;
+        if (age < FRESH_MS) return; // the window has just asked the server for the newest numbers
+        Builders.Look look = Builders.scroll(k.target, nick(), server == null ? NO_SITE : server);
+        if (look.report() == null) {
+            if (!look.soon() || age > WAIT_MS) fail(look.why());
+            return;
+        }
+        sameAccount();
+        if (phase != Phase.READY) {
+            if (phase != Phase.CONNECTING && phase != Phase.FAILED) { fail("сначала войдите: откройте окно мода (клавиша " + MineCommunism.key() + ")."); return; }
+            if (!busy && !k.tried) { k.tried = true; connect(); }
+            else if (!busy && phase == Phase.FAILED) { fail(message); return; }
+            if (!k.slow && age > 4_000) { k.slow = true; Scroll.say("Сайт просыпается, это займёт до минуты. Список отправится сам."); }
+            if (age > SIGN_IN_MS) fail("сайт не отвечает. Попробуйте позже.");
+            return;
+        }
+        Api a = api;
+        long n = ++asked;
+        String key = look.report().key();
+        ask = null; scrolling = true;
+        a.send("POST", "/api/mod/scroll", look.report()).whenComplete((s, e) -> main(() -> {
+            scrolling = false;
+            if (a != api || phase != Phase.READY) return;
+            if (e != null) {
+                Api.Failure f = Api.failure(e);
+                fail(f.status == 404 ? "сайт ещё не обновлён. Админу нужно нажать Manual Deploy в Render." : f.getMessage());
+                return;
+            }
+            accept(s, n);
+            if (!"linked".equals(s.status)) { fail(unlinked(key)); return; }
+            Model.Scrolled r = s.scroll;
+            if (r == null || r.error != null) { fail(r == null ? "сайт прислал непонятный ответ." : r.error); return; }
+            Scroll.say("«" + r.name + "»: " + (r.fresh ? "добавлено на сайт" : "обновлено на сайте") + ", "
+                    + (r.left == 0 ? "добывать больше нечего." : "осталось добыть " + r.left + " " + ChecklistScreen.plural(r.left, "ресурс", "ресурса", "ресурсов") + ".")
+                    + (r.off ? " Постройка неактивна, поэтому в заданиях её нет." : ""));
+        }));
+    }
+
+    private void fail(String why) {
+        ask = null;
+        Scroll.say("Не отправлено: " + why.substring(0, 1).toLowerCase() + why.substring(1) + (why.endsWith(".") ? "" : "."));
+    }
+
+    /** The site does not know this colony, or this player in it. */
+    private String unlinked(String key) {
+        Sent mine = reports.get(key);
+        if (mine == null) return "колония не связана с сайтом, или вас нет в её составе на сайте.";
+        return switch (mine.status) {
+            case "waiting" -> "колония ждёт подтверждения админа на сайте, вкладка «Колонии».";
+            case "ignored" -> "админ скрыл заявку этой колонии.";
+            default -> "колония ещё не связана с сайтом. Попробуйте через минуту.";
+        };
     }
 
     // ---------- what the colony's builders need goes to the site while the player is in the colony

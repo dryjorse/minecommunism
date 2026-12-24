@@ -497,7 +497,33 @@ function letGo(c) {
     dropUndo(bl.id);
   }
 }
-/** 'now': the players must see it; 'later': only the builder's own numbers moved; '': nothing new. */
+const followed = (key, h) => D.builds.find(bl => bl.game?.key === key && bl.game.order === h.order && bl.game.at === h.at);
+/** Brings a followed build up to what its builder needs now. Returns an error or null. */
+function followHut(c, bl, h) {
+  // empty: the server has restarted and the builder counts anew
+  const e = h.items.length ? followList(bl, h.items, bl.colonyId === c.id ? c.owner : '') : null;
+  if (bl.game.end) { delete bl.game.end; delete bl.off; }
+  seenAt.set(bl.id, Date.now());
+  Object.assign(bl.game, { hut: h.hut, level: h.level, type: h.type, progress: h.progress });
+  return e;
+}
+/** A player opened the resource scroll of a builder: the only way a followed build appears. Says nothing about other builds. */
+function followScroll(c, r) {
+  const h = r.huts[0];
+  if (!h.items.length) return { error: 'Строитель ещё не посчитал ресурсы' };
+  learnRecipes(r.recipes, h.items.map(x => x.name));
+  let bl = followed(r.key, h);
+  const fresh = !bl;
+  if (fresh) bl = { id: id(), name: h.name, desc: '', created: Date.now(), colonyId: c.id, members: [...c.members], goals: [], craftRoots: '[]', game: { key: r.key, order: h.order, at: h.at } };
+  const error = followHut(c, bl, h);
+  if (error) { if (fresh) D.items = D.items.filter(i => i.buildId !== bl.id); return { error }; }
+  if (fresh) D.builds.push(bl);
+  bl.game.t = Date.now();
+  const left = new Set(D.items.filter(i => i.buildId === bl.id && gotOf([i]) < i.needed).map(i => resKey(i.resource)));
+  return { name: bl.name, left: left.size, off: !!bl.off, fresh };
+}
+/** The regular report: keeps followed builds up to date and closes the finished ones, but never adds any.
+ *  'now': the players must see it; 'later': only the builder's own numbers moved; '': nothing new. */
 function followBuilders(c, r) {
   const now = Date.now(), ours = D.builds.filter(bl => bl.game?.key === r.key);
   const sig = () => {
@@ -511,19 +537,11 @@ function followBuilders(c, r) {
   };
   const before = sig(), wasPlain = plain();
   const live = (order, at) => r.orders.has(`${order}@${at}`);
-  learnRecipes(r.recipes, r.huts.flatMap(h => h.items.map(x => x.name)));
-  for (const h of r.huts) {
-    if (!live(h.order, h.at) || (c.skip || []).includes(`${h.order}@${h.at}`)) continue;
-    let bl = ours.find(x => x.game.order === h.order && x.game.at === h.at);
-    if (!bl) {
-      if (!h.items.length) continue; // the builder has not counted yet
-      bl = { id: id(), name: h.name, desc: '', created: now, colonyId: c.id, members: [...c.members], goals: [], craftRoots: '[]', game: { key: r.key, order: h.order, at: h.at } };
-      if (followList(bl, h.items, c.owner)) { D.items = D.items.filter(i => i.buildId !== bl.id); continue; }
-      D.builds.push(bl);
-    } else if (h.items.length) followList(bl, h.items, bl.colonyId === c.id ? c.owner : ''); // empty: the server has restarted and the builder counts anew
-    if (bl.game.end) { delete bl.game.end; delete bl.off; }
-    seenAt.set(bl.id, now);
-    Object.assign(bl.game, { hut: h.hut, level: h.level, type: h.type, progress: h.progress });
+  const huts = r.huts.filter(h => live(h.order, h.at) && followed(r.key, h));
+  learnRecipes(r.recipes, huts.flatMap(h => h.items.map(x => x.name)));
+  for (const h of huts) {
+    const bl = followed(r.key, h);
+    followHut(c, bl, h);
     if (!bl.game.t || now - bl.game.t > TOUCH_MS || sig() !== before) bl.game.t = now;
   }
   for (const bl of ours) {
@@ -882,7 +900,7 @@ async function api(req, res, url) {
     if (origin) { try { if (new URL(origin).host !== req.headers.host) return err(res, 403, 'Чужой сайт'); } catch { return err(res, 403, 'Чужой сайт'); } }
   }
   let b = {};
-  if (m === 'POST' || m === 'PATCH') { try { b = await readJson(req, p[0] === 'mod' && p[1] === 'builders' ? 2 ** 20 : undefined); } catch { return err(res, 400, 'Плохой запрос'); } }
+  if (m === 'POST' || m === 'PATCH') { try { b = await readJson(req, p[0] === 'mod' && (p[1] === 'builders' || p[1] === 'scroll') ? 2 ** 20 : undefined); } catch { return err(res, 400, 'Плохой запрос'); } }
 
   if (m === 'POST' && p[0] === 'register') {
     if (INVITE && String(b.invite || '').trim() !== INVITE) return err(res, 403, 'Неверный код приглашения');
@@ -956,10 +974,16 @@ async function api(req, res, url) {
     return ok({ status: old?.ignored ? 'ignored' : 'waiting' });
   }
 
-  if (m === 'POST' && p[0] === 'mod' && p[1] === 'builders') {
+  if (m === 'POST' && p[0] === 'mod' && (p[1] === 'builders' || p[1] === 'scroll')) {
     const r = readBuilders(b); if (r.error) return err(res, 400, r.error);
     const c = D.colonies.find(x => x.link?.key === r.key);
     if (!c || !(u.admin || c.owner === u.id || c.members.includes(u.id))) return ok({ status: 'unlinked' });
+    if (p[1] === 'scroll') {
+      if (r.huts.length !== 1) return err(res, 400, 'Плохие данные строителей');
+      const scroll = followScroll(c, r);
+      saveFollowed('now');
+      return ok({ status: 'linked', scroll });
+    }
     saveFollowed(followBuilders(c, r));
     return ok({ status: 'linked' });
   }
@@ -1037,9 +1061,6 @@ async function api(req, res, url) {
     }
     if (byGameList(bl) && (p[2] === 'goals' || p[2] === 'import')) return err(res, 409, GAME);
     if (m === 'DELETE' && !p[2]) {
-      // still being built in the game: do not bring it back with the next report
-      const c = byGameList(bl) && D.colonies.find(x => x.link?.key === bl.game.key);
-      if (c) c.skip = [...(c.skip || []), `${bl.game.order}@${bl.game.at}`].slice(-100);
       D.items = D.items.filter(i => i.buildId !== bl.id); D.builds = D.builds.filter(x => x !== bl); save(); return ok();
     }
     if (m === 'POST' && p[2] === 'auto') {

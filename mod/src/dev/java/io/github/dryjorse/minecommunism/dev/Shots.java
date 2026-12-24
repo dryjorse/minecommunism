@@ -25,10 +25,11 @@ import java.util.List;
 
 /**
  * Not part of the mod's jar. With -Pshots=script.txt the game opens the window, follows the script and quits.
- * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | scroll N | build ID | my | close | open
+ * Script lines: wait N | shot NAME | click X Y (window pixels / gui scale) | type TEXT | key CODE | wheel N | build ID | my | close | open
  * tab MY|BUILDS|CRAFTS|PLAYERS | on LABEL (clicks a visible button, option or field) | clip FILE, saveclip FILE (clipboard)
  * colony NAME NICK:RANK... (founds a MineColonies colony, or adds the players to it; ranks: 1 officer, 2 friend, 3 neutral, 4 hostile)
  * builder (places a builder's hut near the player and hires a citizen) | order (the hut is ordered to be built) | cancel (the order is dropped)
+ * scroll give|air|ground (a resource scroll bound to the hut; then used through the real client) | leave (closes a window)
  * hut ITEM N (puts things into the hut) | dump (logs what the client knows about builders)
  * world (creates and enters a flat world) | press CODE (through the game's own keyboard handler)
  */
@@ -64,7 +65,7 @@ public final class Shots {
             case "click" -> { String[] q = a.split(" "); screen.mouseClicked(Double.parseDouble(q[0]), Double.parseDouble(q[1]), 0); }
             case "type" -> { for (char c : a.toCharArray()) screen.charTyped(c, 0); }
             case "key" -> screen.keyPressed(Integer.parseInt(a), 0, 0);
-            case "scroll" -> screen.mouseScrolled(0, 0, -Double.parseDouble(a));
+            case "wheel" -> screen.mouseScrolled(0, 0, -Double.parseDouble(a));
             case "build" -> screen.show(a, 0);
             case "tab" -> screen.tab(a);
             case "on" -> { if (!screen.clickOn(a.replace("last ", ""), a.startsWith("last "))) MineCommunism.LOG.error("[shots] NOT FOUND: {}", a); }
@@ -73,8 +74,15 @@ public final class Shots {
             case "my" -> screen.show(null, 0);
             case "close" -> mc.setScreen(new TitleScreen());
             case "open" -> open(mc);
+            case "rejoin" -> { // like a server restart: everything is read from disk again
+                mc.level.disconnect(); mc.clearLevel(new TitleScreen());
+                founded = hut = null;
+                mc.createWorldOpenFlows().loadLevel(new TitleScreen(), folder);
+                wait = 100;
+            }
             case "world" -> {
-                mc.createWorldOpenFlows().createFreshLevel("shots-" + System.currentTimeMillis(),
+                folder = "shots-" + System.currentTimeMillis();
+                mc.createWorldOpenFlows().createFreshLevel(folder,
                         new LevelSettings("shots", GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT),
                         new WorldOptions(1, false, false), r -> r.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions());
                 wait = 100;
@@ -85,6 +93,24 @@ public final class Shots {
             }
             case "colony" -> { String[] q = a.split(" "); mc.getSingleplayerServer().execute(() -> colony(mc, q[0], q)); }
             case "builder", "order", "hut", "cancel", "finish", "go", "place" -> mc.getSingleplayerServer().execute(() -> { try { builder(mc, p[0], a.split(" ")); } catch (Exception x) { MineCommunism.LOG.error("[shots] " + line, x); } });
+            case "scroll" -> {
+                var item = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation("minecolonies", "resourcescroll"));
+                var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+                if (a.equals("give")) mc.getSingleplayerServer().execute(() -> {
+                    var stack = new net.minecraft.world.item.ItemStack(item);
+                    var tag = stack.getOrCreateTag();
+                    tag.putInt("colony", 1);
+                    var pos = new net.minecraft.nbt.CompoundTag();
+                    pos.putInt("x", hutPos.getX()); pos.putInt("y", hutPos.getY()); pos.putInt("z", hutPos.getZ());
+                    tag.put("builder", pos);
+                    mc.getSingleplayerServer().getPlayerList().getPlayers().get(0).setItemInHand(hand, stack);
+                });
+                else if (a.equals("ground")) {
+                    var below = mc.player.blockPosition().below();
+                    mc.gameMode.useItemOn(mc.player, hand, new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(below), net.minecraft.core.Direction.UP, below, false));
+                } else mc.gameMode.useItem(mc.player, hand);
+            }
+            case "leave" -> mc.setScreen(null);
             case "dump" -> { try { dump(mc); } catch (Exception x) { MineCommunism.LOG.error("[shots] dump", x); } }
             default -> { }
         }
@@ -107,6 +133,7 @@ public final class Shots {
             MineCommunism.LOG.info("[shots] colony {} ready", founded);
         } catch (Exception e) { MineCommunism.LOG.error("[shots] colony", e); }
     }
+    private static String folder;
     private static Object founded, hut;
     private static net.minecraft.core.BlockPos hutPos;
 
