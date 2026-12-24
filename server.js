@@ -311,6 +311,7 @@ function fitShares(bl, its, name, total) {
 }
 /** Bring the shares in line with the goals. */
 function syncCraft(bl) {
+  const before = D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i }));
   for (const g of bl.goals) {
     const k = resKey(g.name), its = hasRecipe(k) ? sharesOf(bl, k) : [];
     if (!its.length) continue;
@@ -326,6 +327,7 @@ function syncCraft(bl) {
   const mine = D.items.filter(i => i.buildId === bl.id);
   for (const k of new Set([...want.keys(), ...mine.map(i => resKey(i.resource))]))
     fitShares(bl, mine.filter(i => resKey(i.resource) === k), want.get(k)?.name, want.get(k)?.qty || 0);
+  passOn(bl, before, want);
   // the other way round: its recipe is gone, so what was made counts as gathered
   for (const g of lost) {
     for (const i of sharesOf(bl, resKey(g.name))) {
@@ -336,6 +338,48 @@ function syncCraft(bl) {
   }
   bl.craftRoots = rootsSig(roots);
   dropUndo(bl.id);
+}
+/** One raw resource gave way to another (a recipe changed): if all that was left to gather of it was one player's, the new one is theirs too. */
+function passOn(bl, before, want) {
+  const who = new Set(before.filter(i => !want.has(resKey(i.resource)) && !i.done && i.gathered < i.needed).map(i => i.assignee));
+  const [pid] = who;
+  if (who.size !== 1 || !pid) return;
+  for (const [k, r] of want) {
+    const grown = r.qty - sumNeeded(before.filter(i => resKey(i.resource) === k));
+    const free = grown > 0 && sharesOf(bl, k).find(i => !i.assignee && !i.done);
+    if (!free) continue;
+    if (free.needed <= grown) free.assignee = pid;
+    else { free.needed -= grown; free.gathered = Math.min(free.gathered, free.needed); D.items.push(newShare(bl, r.name, grown, pid)); }
+  }
+}
+/** The shares were counted by other recipes than the ones there are now. */
+const outdated = bl => rootsSig(breakdown(D.recipes, demand(bl.goals)).roots) !== bl.craftRoots
+  || bl.goals.some(g => (g.made || g.ready) && !hasRecipe(resKey(g.name)));
+/** Put new recipes in force in every build. Returns { error } with nothing changed, or { undo, recounted }. */
+function setRecipes(next) {
+  const recipes = D.recipes;
+  D.recipes = next;
+  const hit = D.builds.filter(outdated), bad = hit.find(bl => goalsError(bl.goals));
+  if (bad) { D.recipes = recipes; return { error: `Слишком большое количество в постройке «${bad.name}»` }; }
+  for (const [k, u] of undos) if (u.recipes) undos.delete(k); // an older list would wipe this change
+  const parts = hit.map(bl => {
+    const token = snapshot(bl), snap = undos.get(token);
+    syncCraft(bl);
+    keepUndo(bl, token, snap); undos.delete(token);
+    return snap;
+  });
+  const undo = crypto.randomBytes(8).toString('hex');
+  undos.set(undo, { t: Date.now(), recipes, parts });
+  return { undo, recounted: hit.length };
+}
+function undoRecipes(token) {
+  const u = undos.get(token);
+  if (!u?.recipes || Date.now() - u.t > UNDO_MS) return 'Отменить уже нельзя';
+  undos.delete(token);
+  D.recipes = u.recipes;
+  for (const part of u.parts) { const bl = D.builds.find(x => x.id === part.bid); if (bl) putBack(bl, part); }
+  for (const bl of D.builds) if (outdated(bl) && !goalsError(bl.goals)) syncCraft(bl); // changed since, so there was no snapshot to put back
+  return null;
 }
 /** Add `qty` of a thing; a raw one can go straight to a player. Returns an error or null. */
 function addGoal(bl, name, qty, assignee) {
@@ -430,9 +474,23 @@ function migrateGoals() {
       const k = resKey(i.resource), g = bl.goals.find(x => resKey(x.name) === k);
       if (g) g.qty += i.needed; else bl.goals.push({ id: id(), name: canonRes(i.resource), qty: i.needed, made: 0 });
       i.craft = true;
-      if (hasRecipe(k)) fresh = false; // the build shows «Пересчитать», nothing is broken down behind anyone's back
+      if (hasRecipe(k)) fresh = false; // left for syncOutdated
     }
     if (fresh) bl.craftRoots = rootsSig(breakdown(D.recipes, demand(bl.goals)).roots);
+    changed = true;
+  }
+  if (changed) save();
+}
+// recipes saved before builds followed them by themselves. No undo here, so a build where gathered things would vanish keeps «Пересчитать»
+function syncOutdated() {
+  let changed = false;
+  for (const bl of D.builds) {
+    if (!outdated(bl) || goalsError(bl.goals)) continue;
+    const want = new Map(breakdown(D.recipes, demand(bl.goals)).roots.map(r => [resKey(r.name), r.qty]));
+    const keys = new Set(D.items.filter(i => i.buildId === bl.id).map(i => resKey(i.resource)));
+    const counted = k => hasRecipe(k) && bl.goals.some(g => resKey(g.name) === k);
+    if ([...keys].some(k => !counted(k) && gotOf(sharesOf(bl, k)) > (want.get(k) || 0))) continue;
+    syncCraft(bl);
     changed = true;
   }
   if (changed) save();
@@ -593,7 +651,12 @@ let colonyUndo = null; // { token, t, colonies: [{ id, owner, members }], builds
 // undo for big admin actions: a snapshot of the build's shares and members, kept in memory for a short while
 const UNDO_MS = 20e3; // the toast shows 15 s; a little slack for slow networks
 const undos = new Map();
-function dropUndo(bid) { for (const [k, u] of undos) if (u.bid === bid) undos.delete(k); }
+function dropUndo(bid) {
+  for (const [k, u] of undos) {
+    if (u.bid === bid) undos.delete(k);
+    if (u.parts) u.parts = u.parts.filter(x => x.bid !== bid);
+  }
+}
 function snapshot(bl) {
   const token = crypto.randomBytes(8).toString('hex');
   undos.set(token, { bid: bl.id, t: Date.now(), members: [...(bl.members || [])], goals: structuredClone(bl.goals), craftRoots: bl.craftRoots, items: D.items.filter(i => i.buildId === bl.id).map(i => ({ ...i })) });
@@ -607,16 +670,19 @@ function keepUndo(bl, token, snap) {
 }
 function restore(bl, token) {
   const u = undos.get(token);
+  if (u?.recipes) return undoRecipes(token); // a recipe added from this build: every build goes back
   if (!u || u.bid !== bl.id || Date.now() - u.t > UNDO_MS) return 'Отменить уже нельзя';
   undos.delete(token);
+  putBack(bl, u);
+  return null;
+}
+function putBack(bl, u) {
   const now = new Map(D.items.filter(i => i.buildId === bl.id).map(i => [i.id, i]));
   // shares that still exist keep what players marked in the meantime
   const back = u.items.map(i => { const c = now.get(i.id); return c && c.gathered !== u.after?.get(i.id) ? { ...i, gathered: c.gathered, done: c.done } : i; });
   D.items = D.items.filter(i => i.buildId !== bl.id).concat(back);
   const made = new Map(bl.goals.filter(g => g.made !== u.after?.get(g.id)).map(g => [g.id, g.made]));
   bl.members = u.members; bl.goals = u.goals.map(g => ({ ...g, made: made.get(g.id) ?? g.made })); bl.craftRoots = u.craftRoots;
-  if (u.recipe) D.recipes = D.recipes.filter(r => r.id !== u.recipe);
-  return null;
 }
 
 // ---------- API
@@ -844,11 +910,12 @@ async function api(req, res, url) {
         r = readRecipe({ name: its[0].resource, out: b.out, from: b.from }); if (r.error) return err(res, 400, r.error);
         r = { id: id(), ...r };
       } else if (!hasRecipe(k)) return err(res, 400, 'У этой вещи нет рецепта');
-      if (r) D.recipes.push(r);
-      const e = goalsError(bl.goals);
-      if (e) { if (r) D.recipes = D.recipes.filter(x => x !== r); return err(res, 400, e); }
+      if (r) {
+        const x = setRecipes([...D.recipes, r]); if (x.error) return err(res, 400, x.error);
+        save(); return ok(x);
+      }
+      const e = goalsError(bl.goals); if (e) return err(res, 400, e);
       const token = snapshot(bl), snap = undos.get(token);
-      if (r) snap.recipe = r.id;
       syncCraft(bl);
       keepUndo(bl, token, snap);
       save(); return ok({ undo: token });
@@ -925,14 +992,22 @@ async function api(req, res, url) {
     D.places = b.place ? { ...rest, [resKey(name)]: b.place } : rest;
     save(); return ok();
   }
+  if (m === 'POST' && p[0] === 'recipes' && p[1] === 'undo') {
+    const e = undoRecipes(b.token); if (e) return err(res, 409, e);
+    save(); return ok();
+  }
   if (p[0] === 'recipes') {
     const r = p[1] ? D.recipes.find(x => x.id === p[1]) : null;
     if (p[1] && !r) return err(res, 404, 'Рецепт не найден');
-    if (m === 'DELETE' && r) { D.recipes = D.recipes.filter(x => x !== r); save(); return ok(); }
+    if (m === 'DELETE' && r) {
+      const x = setRecipes(D.recipes.filter(y => y !== r)); if (x.error) return err(res, 400, x.error);
+      save(); return ok(x);
+    }
     if ((m === 'POST' && !r) || (m === 'PATCH' && r)) {
       const x = readRecipe(b, r); if (x.error) return err(res, 400, x.error);
-      if (r) Object.assign(r, x); else D.recipes.push({ id: id(), ...x });
-      save(); return ok();
+      const done = setRecipes(r ? D.recipes.map(y => (y === r ? { ...r, ...x } : y)) : [...D.recipes, { id: id(), ...x }]);
+      if (done.error) return err(res, 400, done.error);
+      save(); return ok(done);
     }
   }
   if (p[0] === 'requests' && p[1]) {
@@ -1097,6 +1172,7 @@ const server = http.createServer(async (req, res) => {
   ensureAdmin();
   migrateMembers();
   migrateGoals();
+  syncOutdated();
   server.listen(PORT, HOST, () => console.log(`Чек-лист построек: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
 })().catch(e => { console.error('Не удалось запуститься:', e.message); process.exit(1); });
 // finish the last database write before exiting (Render sends SIGTERM on redeploy)

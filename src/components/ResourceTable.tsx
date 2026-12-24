@@ -177,7 +177,7 @@ function ShareRow({ item, d }: { item: Item; d: Data }) {
   );
 }
 
-/** Under an opened resource: say what it is crafted from (admin). A recipe that is already known is applied by «Пересчитать». */
+/** Under an opened resource: say what it is crafted from (admin). A recipe that is already known is applied by itself. */
 function CraftRow({ g, d }: { g: Group; d: Data }) {
   const [open, setOpen] = useState(false);
   const { buildId } = g.items[0];

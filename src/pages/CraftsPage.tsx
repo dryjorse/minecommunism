@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { deleteRecipe, perform, saveRecipe } from '../api/actions';
+import { deleteRecipe, saveRecipe, withRecipeUndo } from '../api/actions';
 import type { Recipe } from '../api/types';
 import { useData } from '../api/useData';
 import { RecipeForm } from '../components/RecipeForm';
@@ -8,7 +8,7 @@ import { ConfirmButton, Empty } from '../components/ui';
 import { byName } from '../lib/game';
 import { nameKey } from '../lib/resources';
 
-const save = (r: Omit<Recipe, 'id'>, id?: string) => perform(saveRecipe(r, id), `Рецепт «${r.name}» сохранён`);
+const save = (r: Omit<Recipe, 'id'>, id?: string) => withRecipeUndo(saveRecipe(r, id), `Рецепт «${r.name}» сохранён`);
 
 export function CraftsPage() {
   const { data: d } = useData();
@@ -39,7 +39,7 @@ export function CraftsPage() {
                     {d.isAdmin && (
                       <span className="recipe-tools">
                         <button type="button" className="btn ghost sm" onClick={() => setEditing(r.id)}>Изменить</button>
-                        <ConfirmButton className="ic sm" title={`Удалить рецепт: ${r.name}`} confirmText="Удалить?" onConfirm={() => void perform(deleteRecipe(r.id), `Рецепт «${r.name}» удалён`)}>✕</ConfirmButton>
+                        <ConfirmButton className="ic sm" title={`Удалить рецепт: ${r.name}`} confirmText="Удалить?" onConfirm={() => void withRecipeUndo(deleteRecipe(r.id), `Рецепт «${r.name}» удалён`)}>✕</ConfirmButton>
                       </span>
                     )}
                   </>

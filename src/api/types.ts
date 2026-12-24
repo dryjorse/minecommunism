@@ -120,6 +120,8 @@ export interface ActionResult extends AppState {
   freed?: number;
   /** colony id the spin landed in */
   colony?: string;
-  /** token for POST /api/builds/:id/undo, valid for a few seconds */
+  /** how many builds a recipe change recounted */
+  recounted?: number;
+  /** token for POST /api/builds/:id/undo or /api/recipes/undo, valid for a few seconds */
   undo?: string;
 }

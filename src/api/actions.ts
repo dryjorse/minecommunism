@@ -32,11 +32,12 @@ export async function perform<T>(p: Promise<T>, ok?: string | ((r: T) => string 
 }
 
 /** Run an admin action that returns an undo token and offer «Отменить» for 15 s. */
-export async function withUndo(buildId: string, p: Promise<ActionResult>, message: (r: ActionResult) => string) {
+export const withUndo = (buildId: string, p: Promise<ActionResult>, message: (r: ActionResult) => string) => offerUndo(p, message, t => undoBuild(buildId, t));
+async function offerUndo(p: Promise<ActionResult>, message: (r: ActionResult) => string, undo: (token: string) => Promise<unknown>) {
   const r = await perform(p);
   if (r?.undo) {
     const token = r.undo;
-    toast.undo(message(r), () => void perform(undoBuild(buildId, token), 'Отменено'));
+    toast.undo(message(r), () => void perform(undo(token), 'Отменено'));
   } else if (r) toast.ok(message(r));
   return r;
 }
@@ -92,6 +93,9 @@ export const recalcBuild = (buildId: string) => runAction(post(`/api/builds/${en
 export const expandResource = (buildId: string, resource: string, recipe?: Omit<Recipe, 'id' | 'name'>) =>
   runAction(post(`/api/builds/${enc(buildId)}/expand`, { resource, ...recipe }));
 export const saveRecipe = (r: Omit<Recipe, 'id'>, id?: string) => runAction(id ? patch(`/api/recipes/${enc(id)}`, r) : post('/api/recipes', r));
+/** A recipe change recounts every build it touches; say so and offer to take it back. */
+export const withRecipeUndo = (p: Promise<ActionResult>, done: string) =>
+  offerUndo(p, r => done + (r.recounted ? `, пересчитано построек: ${r.recounted}` : ''), token => runAction(post('/api/recipes/undo', { token })));
 export const deleteRecipe = (id: string) => runAction(del(`/api/recipes/${enc(id)}`), s => ({ ...s, recipes: s.recipes.filter(r => r.id !== id) }));
 
 // ---------- items
