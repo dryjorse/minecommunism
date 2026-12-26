@@ -186,9 +186,10 @@ abstract class ManageScreen extends Ui {
         return f.y + BTN_H;
     }
 
-    void pickAssignee(Model.Build b, String title, Consumer<String> chosen) {
+    void pickAssignee(Model.Build b, String title, Consumer<String> chosen) { pickAssignee(b, title, "— никто —", chosen); }
+    private void pickAssignee(Model.Build b, String title, String none, Consumer<String> chosen) {
         List<Option> o = new ArrayList<>();
-        o.add(new Option("— никто —", false, () -> chosen.accept("")));
+        o.add(new Option(none, false, () -> chosen.accept("")));
         for (Model.Player p : s.players) if (b.members.contains(p.id)) o.add(new Option(p.name, true, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && eligible(b, p.id)) o.add(new Option(p.name + " (станет участником)", false, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && !eligible(b, p.id)) o.add(new Option(p.name + (b.own ? " (будет приглашён)" : " (не из колонии, станет помощником)"), false, () -> chosen.accept(p.id)));
@@ -228,7 +229,7 @@ abstract class ManageScreen extends Ui {
         y += 14;
         boolean recipe = crafted.contains(Names.key(field("add.name")));
         Model.Player who = recipe ? null : playerById.get(assignee);
-        String unit = stacks ? "стаков" : "шт.", to = (who == null ? "— никто —" : who.name) + " ▾";
+        String unit = stacks ? "стаков" : "шт.", none = b.own ? "— мне —" : "— никто —", to = (who == null ? none : who.name) + " ▾"; // in an own build what nobody is named for is the author's
         Runnable add = () -> {
             String name = field("add.name");
             long n = number("add.qty") * (stacks ? 64L : 1);
@@ -241,7 +242,7 @@ abstract class ManageScreen extends Ui {
         input("add.name", "Предмет", pool, f.x, f.y, nw, add);
         f.place(38); digits("add.qty", f.x, f.y, 38, add);
         f.place(buttonWidth(unit)); button(unit, f.x, f.y + 1, Look.PLAIN, true, () -> stacks = !stacks); tip(f.x, f.y, buttonWidth(unit), 17, "Нажмите, чтобы сменить: стаки или штуки");
-        f.place(buttonWidth(to)); button(to, f.x, f.y + 1, Look.PLAIN, !recipe, () -> pickAssignee(b, "Кто добывает", id -> assignee = id));
+        f.place(buttonWidth(to)); button(to, f.x, f.y + 1, Look.PLAIN, !recipe, () -> pickAssignee(b, "Кто добывает", none, id -> assignee = id));
         f.place(buttonWidth("Добавить")); button("Добавить", f.x, f.y + 1, Look.GO, !working, () -> { blur(); add.run(); });
         y = f.y + 21;
         if (recipe) y = wrap("Есть рецепт: сырьё для него посчитается само.", x, y, cw, mut) + 2;
