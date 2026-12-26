@@ -36,7 +36,11 @@ public final class Model {
     public static class Goal extends Amount { public String id; public int made; /** already in the builder's hut */ public int have; }
 
     /** The build follows a builder of MineColonies; end: done, cancel, gone, or null while it is being built. */
-    public static class Game { public int progress; public double t; public String end; }
+    public static class Game {
+        public int progress, hutLevel; public double t; public String end;
+        /** only while it is being built: the place "x,y,z", the dimension's id, who works in the hut ("" nobody, null not looked yet) */
+        public String at, dim, builder;
+    }
 
     public static class Step { public String name; public long qty, made; public List<Amount> from; }
 
@@ -51,6 +55,9 @@ public final class Model {
         public double created;
         /** inactive: left out of tasks, nothing can be marked or taken */
         public boolean off;
+        /** a player's own build, seen only by its author and those they invite */
+        public boolean own;
+        public String author;
         public List<String> members;
         /** from outside the colony, invited to this build only; null when there are none */
         public List<String> helpers;

@@ -25,7 +25,7 @@ import static io.github.dryjorse.minecommunism.server.Crafting.key;
 final class Routes {
     private static final String OFF = "Постройка неактивна, отмечать нельзя", GAME = "Список этой постройки ведёт игра";
     private static final String MANAGE = "Это может только админ или владелец колонии", NO_ITEM = "Ресурс не найден", NO_BUILD = "Постройка не найдена", NO_THING = "Вещь не найдена", NUMBER = "Плохое число";
-    private static final int MAX_LIST = 200;
+    private static final int MAX_LIST = 200, MAX_OWN = 30;
 
     private final Core core;
     Routes(Core core) { this.core = core; }
@@ -147,6 +147,12 @@ final class Routes {
             JsonObject g = new JsonObject();
             g.addProperty("progress", b.game.progress); g.addProperty("t", b.game.t);
             if (b.game.end != null) g.addProperty("end", b.game.end);
+            else { // where it is built and who builds; the dimension is the first half of the colony's key
+                g.addProperty("at", b.game.at);
+                String where = b.game.key.substring(0, b.game.key.lastIndexOf('|'));
+                g.addProperty("dim", where.substring(where.lastIndexOf('|') + 1));
+                if (b.game.builder != null) { g.addProperty("builder", b.game.builder); g.addProperty("hutLevel", b.game.hutLevel); }
+            }
             o.add("game", g);
         }
         JsonObject c = Core.GSON.toJsonTree(craft).getAsJsonObject();
@@ -246,14 +252,18 @@ final class Routes {
 
     private void create(User u, String m, JsonObject b, JsonObject more) {
         if (!m.equals("POST")) throw unknown();
-        String cid = raw(b, "colonyId");
-        Colony c = u.admin ? core.colony(cid) : core.d.colonies.stream().filter(x -> x.owner.equals(u.id)).findFirst().orElse(null);
-        if (u.admin && !cid.isEmpty() && c == null) throw new Refuse(404, "Колония не найдена");
-        if (!u.admin && c == null) throw new Refuse(403, "Постройки создаёт админ или владелец колонии");
+        boolean own = yes(b, "own");
+        String cid = own ? "" : raw(b, "colonyId");
+        Colony c = cid.isEmpty() ? null : core.colony(cid);
+        if (!cid.isEmpty() && c == null) throw new Refuse(404, "Колония не найдена");
+        if (c != null && !c.owner.equals(u.id)) throw new Refuse(403, "Постройку колонии добавляет только её владелец");
+        if (!own && c == null && !u.admin) throw new Refuse(403, "Общую постройку создаёт только админ");
+        if (own && core.d.builds.stream().filter(x -> x.isOwn() && u.id.equals(x.author)).count() >= MAX_OWN) throw new Refuse(400, "Своих построек не больше " + MAX_OWN + ", удалите лишние");
         Build n = new Build();
         n.id = Core.id(); n.name = title(b); n.desc = desc(b); n.created = Core.now();
         n.colonyId = c == null ? "" : c.id;
-        n.members = new ArrayList<>(c == null ? core.d.users.stream().map(x -> x.id).toList() : c.members);
+        n.members = new ArrayList<>(own ? List.of(u.id) : c == null ? core.d.users.stream().map(x -> x.id).toList() : c.members);
+        if (own) { n.own = true; n.author = u.id; }
         if (b.has("items")) core.applyList(n, list(b.get("items")), false);
         core.d.builds.add(n);
         more.addProperty("created", n.id);
@@ -311,11 +321,12 @@ final class Routes {
                 core.addMember(bl, who);
             }
             case "DELETE members" -> {
+                if (bl.isOwn() && bl.author.equals(p[3])) throw new Refuse(400, "Автора из его постройки убрать нельзя");
                 Core.Snap s = core.snapshot(bl);
                 core.dropMember(bl, p[3]);
                 core.dropHelper(bl, p[3]);
                 int freed = 0;
-                for (Share i : core.itemsOf(bl)) if (i.assignee.equals(p[3]) && !i.done) { i.assignee = ""; freed++; }
+                for (Share i : core.itemsOf(bl)) if (i.assignee.equals(p[3]) && !i.done) { i.assignee = bl.isOwn() ? bl.author : ""; freed++; }
                 more.addProperty("freed", freed);
                 more.addProperty("undo", core.undoable(bl, s, false));
             }
@@ -346,6 +357,7 @@ final class Routes {
         return bl.goals.stream().filter(x -> x.id.equals(id)).findFirst().orElseThrow(() -> new Refuse(404, NO_THING));
     }
     private void move(User u, Build bl, String cid) {
+        if (bl.isOwn()) throw new Refuse(400, "Личную постройку передать нельзя");
         if (!u.admin) throw new Refuse(403, "Передать постройку может только админ");
         Colony c = core.colony(cid);
         if (!cid.isEmpty() && c == null) throw new Refuse(404, "Колония не найдена");
@@ -454,6 +466,10 @@ final class Routes {
                 User x = core.user(id);
                 if (x == null) throw new Refuse(404, "Игрок не найден");
                 if (x.admin) throw new Refuse(400, "Админа удалить нельзя");
+                Set<String> theirs = new HashSet<>();
+                for (Build bl : core.d.builds) if (bl.isOwn() && x.id.equals(bl.author)) theirs.add(bl.id);
+                core.d.items.removeIf(i -> theirs.contains(i.buildId));
+                core.d.builds.removeIf(bl -> theirs.contains(bl.id));
                 for (Share i : core.d.items) if (i.assignee.equals(x.id)) i.assignee = "";
                 for (Build bl : core.d.builds) { core.dropMember(bl, x.id); core.dropHelper(bl, x.id); }
                 for (Colony c : core.d.colonies) {

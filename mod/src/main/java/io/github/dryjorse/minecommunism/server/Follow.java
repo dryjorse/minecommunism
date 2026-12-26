@@ -22,7 +22,7 @@ final class Follow {
     /** A thing the builder needs: the game's id, our name, how many in all and how many the builder already has. */
     record Thing(String item, String name, int need, int have) {}
     /** A builder's hut and the order it works on. type: BUILD, UPGRADE, REPAIR, REMOVE. */
-    record Hut(String hut, String at, int order, int level, String type, String name, int progress, List<Thing> items) {}
+    record Hut(String hut, String at, int order, int level, String type, String name, int progress, List<Thing> items, String builder, int hutLevel) {}
     /** orders: every order of the colony, "id@x,y,z". levels: of the buildings, by place. */
     record Report(String key, Set<String> orders, List<Hut> huts, Map<String, Integer> levels) {}
     /** Recipes of the game for things that have none here. */
@@ -123,6 +123,7 @@ final class Follow {
         if (b.game.end != null) { b.game.end = null; b.off = null; }
         seen.put(b.id, System.currentTimeMillis());
         b.game.hut = h.hut; b.game.level = h.level; b.game.type = h.type; b.game.progress = h.progress;
+        b.game.builder = h.builder; b.game.hutLevel = h.hutLevel;
     }
 
     /** A new build for the order, or null when its list is not known yet or too long. */

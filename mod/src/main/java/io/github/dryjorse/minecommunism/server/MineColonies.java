@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** Reads colonies on the server. The only class that touches MineColonies: it is loaded only when that mod is there. */
 final class MineColonies {
@@ -125,7 +126,8 @@ final class MineColonies {
         }
         things.sort(Comparator.comparing(Follow.Thing::item));
         int all = o.getAmountOfResources(), progress = all <= 0 ? 0 : (int) Math.max(0, Math.min(100, 100 - left * 100 / all));
-        return new Follow.Hut(at(b.getPosition()), at(o.getLocation()), o.getID(), Math.max(0, o.getTargetLevel()), o.getWorkOrderType().name(), title(o), progress, things);
+        return new Follow.Hut(at(b.getPosition()), at(o.getLocation()), o.getID(), Math.max(0, o.getTargetLevel()), o.getWorkOrderType().name(), title(o), progress, things,
+                b.getAllAssignedCitizen().stream().map(x -> x.getName()).sorted().collect(Collectors.joining(", ")), b.getBuildingLevel());
     }
 
     private String title(IBuilderWorkOrder o) {

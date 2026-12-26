@@ -1,6 +1,7 @@
 package io.github.dryjorse.minecommunism;
 
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -255,6 +256,7 @@ public class ChecklistScreen extends ManageScreen {
             rect(x + 8, y, cw - 16, 14, soft);
             text(info, x + cw - 12 - width(info), y + 3, mut);
             y = fold(id, fit(b == null ? "" : b.name, cw - 50 - width(info)), true, x + 14, y + 1, cw - 28) + 3;
+            for (String line : site(b)) y = wrap(line, x + 14, y, cw - 28, mut) + 2;
             if (toggled.getOrDefault(id, true)) for (var at : Places.split(e.getValue(), t -> t.get(0).resource, s.places)) {
                 text(at.place().title(), x + 14, y + 2, mut);
                 y += 13;
@@ -301,15 +303,16 @@ public class ChecklistScreen extends ManageScreen {
         long kinds = its.stream().map(i -> i.resource.trim().toLowerCase(Locale.ROOT)).distinct().count(), total = its.stream().mapToLong(i -> i.needed).sum(), st = Math.round(total / 64.0);
         long free = its.stream().filter(i -> owner(i).isEmpty()).count();
         Model.Colony c = colony(b.colonyId);
-        return (c == null ? "Общая" : "Только " + c.name) + " · " + kinds + " " + plural(kinds, "ресурс", "ресурса", "ресурсов")
+        String whose = !b.own ? c == null ? "Общая" : "Только " + c.name : s.me.id.equals(b.author) ? "Своя" : "Личная, автор " + s.players.stream().filter(p -> p.id.equals(b.author)).map(p -> p.name).findFirst().orElse("неизвестен");
+        return whose + " · " + kinds + " " + plural(kinds, "ресурс", "ресурса", "ресурсов")
                 + " · всего " + (total < 64 ? total + " шт." : "≈ " + st + " " + plural(st, "стак", "стака", "стаков")) + (free > 0 ? " · свободных долей " + free : "");
     }
 
     private int builds(int x, int y, int cw) {
-        if (canCreate()) y = newBuild(x, y, cw) + 8;
+        y = newBuild(x, y, cw) + 8;
         if (s.builds.isEmpty()) return card(x, y, cw, line, y1 -> {
             big("Построек пока нет", x + 10, y1, 1.4f, ink, false);
-            return wrap("Постройка появится сама, когда строитель колонии возьмёт заказ." + (canCreate() ? " Можно и создать её вручную выше." : ""), x + 10, y1 + 16, cw - 20, mut);
+            return wrap("Постройка колонии появится сама, когда строитель возьмёт заказ. Свою можно создать выше.", x + 10, y1 + 16, cw - 20, mut);
         });
         List<Model.Build> sorted = s.builds.stream().sorted(Comparator.comparingDouble(q -> q.created)).toList(), off = sorted.stream().filter(b -> b.off).toList();
         y = buildCards(sorted.stream().filter(b -> !b.off).toList(), x, y, cw);
@@ -338,11 +341,35 @@ public class ChecklistScreen extends ManageScreen {
         y += 15;
         if (b.desc != null && !b.desc.isEmpty()) y = wrap(b.desc, x + 10, y, cw - 20, mut) + 1;
         if (b.led()) y = wrap("Из MineColonies: построено " + b.game.progress + "%, список ведёт строитель. " + age(b.game.t), x + 10, y, cw - 20, mid) + 1;
+        for (String line : site(b)) y = wrap(line, x + 10, y, cw - 20, mut) + 1;
         if (b.off) y = wrap((b.game == null || b.game.end == null ? "Неактивна" : b.game.end.equals("done") ? "Построено" : b.game.end.equals("cancel") ? "Отменено" : "Заказ закрыт") + ": её ресурсов нет в заданиях, отмечать собранное нельзя.", x + 10, y, cw - 20, mid) + 1;
         bar(x + 10, y, cw - 20, 7, p);
         textFit(summary(b, its), x + 10, y + 11, cw - 20, mut);
         return y + 20;
     }
+
+    /** Who builds it and where, while MineColonies is at it. */
+    private List<String> site(Model.Build b) {
+        List<String> out = new ArrayList<>();
+        if (b == null || b.game == null || b.game.at == null) return out;
+        if (b.game.builder != null) out.add(b.game.builder.isEmpty() ? "Строитель не назначен" : "Строитель: " + b.game.builder + " · хижина " + b.game.hutLevel + " ур.");
+        String[] at = b.game.at.split(",");
+        if (at.length != 3) return out;
+        String place = "Место: X " + at[0] + ", Y " + at[1] + ", Z " + at[2];
+        var player = Minecraft.getInstance().player;
+        if (player == null) out.add(place);
+        else if (!player.level().dimension().location().toString().equals(b.game.dim))
+            out.add(place + " · " + (b.game.dim.equals("minecraft:overworld") ? "в обычном мире" : b.game.dim.equals("minecraft:the_nether") ? "в Незере" : b.game.dim.equals("minecraft:the_end") ? "в Краю" : "в другом измерении"));
+        else {
+            double dx = Double.parseDouble(at[0]) + .5 - player.getX(), dz = Double.parseDouble(at[2]) + .5 - player.getZ();
+            long far = Math.round(Math.hypot(dx, dz));
+            // north is towards smaller Z
+            String way = SIDES[Math.floorMod(Math.round(Math.toDegrees(Math.atan2(dx, -dz)) / 45), SIDES.length)];
+            out.add(place + " · " + (far < 16 ? "вы рядом" : far + " " + plural(far, "блок", "блока", "блоков") + " на " + way));
+        }
+        return out;
+    }
+    private static final String[] SIDES = {"север", "северо-восток", "восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад"};
 
     /** How old the numbers are. Not a time of day: Java's time zone may differ from the computer's. The server moves `t` once in five minutes. */
     private static String age(double t) {

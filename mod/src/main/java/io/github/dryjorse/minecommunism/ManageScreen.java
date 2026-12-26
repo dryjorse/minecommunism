@@ -45,15 +45,16 @@ abstract class ManageScreen extends Ui {
     // ---------- rights, the same as on the server
 
     boolean manages(Model.Build b) {
+        if (b != null && b.own) return s.me.id.equals(b.author);
         if (s.me.admin) return true;
         return b != null && s.colonies.stream().anyMatch(c -> c.id.equals(b.colonyId) && s.me.id.equals(c.owner));
     }
-    private Model.Colony owned() { return s.colonies.stream().filter(c -> s.me.id.equals(c.owner)).findFirst().orElse(null); }
-    boolean canCreate() { return s.me.admin || owned() != null; }
     Model.Colony colony(String id) { return s.colonies.stream().filter(c -> c.id.equals(id)).findFirst().orElse(null); }
     boolean eligible(Model.Build b, String playerId) {
+        if (b.helpers != null && b.helpers.contains(playerId)) return true;
+        if (b.own) return playerId.equals(b.author);
         Model.Colony c = colony(b.colonyId);
-        return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(playerId) || b.helpers != null && b.helpers.contains(playerId);
+        return b.colonyId == null || b.colonyId.isEmpty() || c != null && c.members.contains(playerId);
     }
     /** Shares of active builds: what counts as tasks. */
     List<Model.Item> activeItems() {
@@ -108,7 +109,9 @@ abstract class ManageScreen extends Ui {
 
     private static final String NEW = "new";
     private boolean creating;
-    private String newColony = "";
+    /** whom the new build is for: OWN, ALL or a colony's id */
+    private String newColony = OWN;
+    private static final String OWN = "own", ALL = "all";
 
     int newBuild(int x, int y, int cw) {
         if (!creating) {
@@ -117,21 +120,25 @@ abstract class ManageScreen extends Ui {
         }
         return card(x, y, cw, line, y1 -> {
             int cx = x + 10, iw = cw - 20, yy = y1;
-            Model.Colony mine = s.me.admin ? colony(newColony) : owned();
-            big(fit(!s.me.admin && mine != null ? "Новая постройка колонии «" + mine.name + "»" : "Новая постройка", Math.round(iw / 1.4f)), cx, yy, 1.4f, ink, false);
+            big("Новая постройка", cx, yy, 1.4f, ink, false);
             yy += 17;
             Runnable create = () -> create(null);
             input("new.name", "Название, напр. Ферма железа", false, cx, yy, iw, importing(NEW) ? null : create); yy += 20;
             input("new.desc", "Описание (необязательно)", false, cx, yy, iw, null); yy += 21;
-            if (s.me.admin && !s.colonies.isEmpty()) {
-                button((mine == null ? "Общая, видят все" : "Только " + mine.name) + " ▾", cx, yy, Look.PLAIN, true, () -> {
-                    List<Option> o = new ArrayList<>();
-                    o.add(new Option("Общая, видят все", true, () -> newColony = ""));
-                    for (Model.Colony c : s.colonies) o.add(new Option("Только " + c.name, true, () -> newColony = c.id));
-                    pick("Кто увидит постройку", o);
-                });
-                yy += BTN_H + 4;
-            }
+            // everybody: a build of their own; a colony's owner: one for the colony; the admin: one for everybody
+            List<Model.Colony> mine = s.colonies.stream().filter(c -> s.me.id.equals(c.owner)).toList();
+            Model.Colony chosen = mine.stream().filter(c -> c.id.equals(newColony)).findFirst().orElse(null);
+            if (chosen == null && !(newColony.equals(ALL) && s.me.admin)) newColony = OWN;
+            String who = chosen != null ? "Колония " + chosen.name : newColony.equals(ALL) ? "Общая, видят все" : "Своя, видите вы и приглашённые";
+            if (mine.isEmpty() && !s.me.admin) { text(fit(who, iw), cx, yy + 4, mut); }
+            else button(who + " ▾", cx, yy, Look.PLAIN, true, () -> {
+                List<Option> o = new ArrayList<>();
+                o.add(new Option("Своя, видите вы и приглашённые", true, () -> newColony = OWN));
+                for (Model.Colony c : mine) o.add(new Option("Колония " + c.name, true, () -> newColony = c.id));
+                if (s.me.admin) o.add(new Option("Общая, видят все", true, () -> newColony = ALL));
+                pick("Кто увидит постройку", o);
+            });
+            yy += BTN_H + 4;
             if (importing(NEW)) return importList(Map.of(), "Создать постройку", field("new.name").isEmpty() ? "Впишите название постройки выше." : "", cx, yy + 4, iw, (list, replace) -> create(list));
             boolean named = !field("new.name").isEmpty() && !working;
             Flow f = new Flow(cx, yy, iw, BTN_H + 4).place(buttonWidth("Создать"));
@@ -147,7 +154,7 @@ abstract class ManageScreen extends Ui {
     private void create(List<Map<String, Object>> list) {
         String name = field("new.name");
         if (name.isEmpty()) return;
-        Map<String, Object> b = new HashMap<>(Map.of("name", name, "desc", field("new.desc"), "colonyId", colony(newColony) == null ? "" : newColony));
+        Map<String, Object> b = new HashMap<>(Map.of("name", name, "desc", field("new.desc"), "colonyId", colony(newColony) == null ? "" : newColony, "own", newColony.equals(OWN)));
         if (list != null) b.put("items", list);
         run("POST", "/api/builds", b, r -> "Постройка «" + name + "» создана", r -> {
             creating = false; texts.remove("new.name"); texts.remove("new.desc"); imp = null;
@@ -166,16 +173,16 @@ abstract class ManageScreen extends Ui {
             f.place(nw + bw);
             face(p.name, f.x, f.y + 2, 11);
             text(p.name, f.x + 14, f.y + 4, p.id.equals(s.me.id) ? ok : ink);
-            confirm(id, "×", "Убрать?", f.x + nw, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/members/" + p.id, null,
-                    r -> p.name + ": больше не участник" + (r.freed > 0 ? ", свободных долей: " + r.freed : ""), null));
+            if (!b.own || !p.id.equals(b.author)) confirm(id, "×", "Убрать?", f.x + nw, f.y, Look.GHOST, !working, () -> run("DELETE", "/api/builds/" + b.id + "/members/" + p.id, null,
+                    r -> p.name + ": больше не участник" + (r.freed > 0 ? (b.own ? ", долей вернулось вам: " : ", свободных долей: ") + r.freed : ""), null));
         }
         List<Model.Player> others = s.players.stream().filter(p -> !b.members.contains(p.id)).sorted(Comparator.comparing((Model.Player p) -> !eligible(b, p.id)).thenComparing(p -> p.name, String.CASE_INSENSITIVE_ORDER)).toList();
         if (!others.isEmpty()) {
-            f.place(buttonWidth("+ игрок"));
-            button("+ игрок", f.x, f.y, Look.PLAIN, !working, () -> pick("Добавить в постройку", others.stream().map(p -> new Option(p.name + (!eligible(b, p.id) ? " (не из колонии, станет помощником)" : p.admin ? " (админ)" : ""), eligible(b, p.id),
-                    () -> run("POST", "/api/builds/" + b.id + "/members", Map.of("playerId", p.id), r -> p.name + (eligible(b, p.id) ? ": теперь участник" : ": теперь помощник"), null))).toList()));
+            String add = b.own ? "+ пригласить" : "+ игрок";
+            f.place(buttonWidth(add));
+            button(add, f.x, f.y, Look.PLAIN, !working, () -> pick(b.own ? "Пригласить в свою постройку" : "Добавить в постройку", others.stream().map(p -> new Option(p.name + (!b.own && !eligible(b, p.id) ? " (не из колонии, станет помощником)" : p.admin ? " (админ)" : ""), eligible(b, p.id),
+                    () -> run("POST", "/api/builds/" + b.id + "/members", Map.of("playerId", p.id), r -> p.name + (b.own ? ": теперь в вашей постройке" : eligible(b, p.id) ? ": теперь участник" : ": теперь помощник"), null))).toList()));
         }
-        Model.Colony c = colony(b.colonyId);
         return f.y + BTN_H;
     }
 
@@ -184,7 +191,7 @@ abstract class ManageScreen extends Ui {
         o.add(new Option("— никто —", false, () -> chosen.accept("")));
         for (Model.Player p : s.players) if (b.members.contains(p.id)) o.add(new Option(p.name, true, () -> chosen.accept(p.id)));
         for (Model.Player p : s.players) if (!b.members.contains(p.id) && eligible(b, p.id)) o.add(new Option(p.name + " (станет участником)", false, () -> chosen.accept(p.id)));
-        for (Model.Player p : s.players) if (!b.members.contains(p.id) && !eligible(b, p.id)) o.add(new Option(p.name + " (не из колонии, станет помощником)", false, () -> chosen.accept(p.id)));
+        for (Model.Player p : s.players) if (!b.members.contains(p.id) && !eligible(b, p.id)) o.add(new Option(p.name + (b.own ? " (будет приглашён)" : " (не из колонии, станет помощником)"), false, () -> chosen.accept(p.id)));
         pick(title, o);
     }
 

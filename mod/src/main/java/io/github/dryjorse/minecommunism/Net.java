@@ -33,7 +33,7 @@ public final class Net {
     private Net() {}
 
     /** what the two sides understand; the pieces themselves never change */
-    private static final int PROTOCOL = 1;
+    private static final int PROTOCOL = 2;
     private static final String VERSION = "1";
     private static final int PIECE = 30_000, SMALL = 64 * 1024, BIG = 1024 * 1024, UNPACKED = 8;
     private static final int PER_SECOND = 100;

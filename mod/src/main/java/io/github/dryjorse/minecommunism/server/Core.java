@@ -151,15 +151,19 @@ final class Core {
     }
 
     // ---------- who sees and manages what
-    // A build with a colonyId is secret: only that colony, the admin and the build's helpers get it. Without one it is everybody's.
+    // Three kinds. Own: its author and whom they invite, not even the admin. Of a colony (colonyId): that colony, the admin and the
+    // build's helpers. Otherwise it is everybody's.
 
     boolean partOf(Build b, String pid) {
-        if (b.colonyId.isEmpty() || b.helpers != null && b.helpers.contains(pid)) return true;
+        if (b.helpers != null && b.helpers.contains(pid)) return true;
+        if (b.isOwn()) return pid.equals(b.author);
+        if (b.colonyId.isEmpty()) return true;
         Colony c = colony(b.colonyId);
         return c != null && c.members.contains(pid);
     }
-    boolean canSee(User u, Build b) { return b != null && (u.admin || partOf(b, u.id)); }
+    boolean canSee(User u, Build b) { return b != null && (u.admin && !b.isOwn() || partOf(b, u.id)); }
     boolean canManage(User u, Build b) {
+        if (b.isOwn()) return u.id.equals(b.author);
         if (u.admin) return true;
         Colony c = b.colonyId.isEmpty() ? null : colony(b.colonyId);
         return c != null && c.owner.equals(u.id);
@@ -217,6 +221,7 @@ final class Core {
 
     /** Bring the shares in line with the goals. heir: the player who gets whatever is needed on top, or "". */
     void sync(Build b, String heir) {
+        if (heir.isEmpty() && b.isOwn()) heir = b.author; // what one needs for oneself is not left free
         List<Share> before = itemsOf(b).stream().map(Share::copy).toList();
         for (Goal g : b.goals) {
             String k = key(g.name);
@@ -298,7 +303,7 @@ final class Core {
         List<Recipe> old = d.recipes;
         d.recipes = next;
         List<Build> hit = d.builds.stream().filter(this::outdated).toList();
-        for (Build b : hit) if (tooMuch(b.goals)) { d.recipes = old; throw new Refuse(400, TOO_MUCH + " в постройке «" + b.name + "»"); }
+        for (Build b : hit) if (tooMuch(b.goals)) { d.recipes = old; throw new Refuse(400, TOO_MUCH + (b.isOwn() ? " в чьей-то личной постройке" : " в постройке «" + b.name + "»")); }
         undos.values().removeIf(u -> u.recipes != null); // an older list would wipe this change
         List<Snap> parts = new ArrayList<>();
         for (Build b : hit) {
@@ -351,7 +356,8 @@ final class Core {
         put(goals, name, qty, false);
         checkGoals(goals);
         b.goals = goals;
-        sync(b, "");
+        // in an own build what is added for another player is theirs at once, not the author's
+        sync(b, b.isOwn() && !hasRecipe(k) ? assignee : "");
         if (assignee.isEmpty() || hasRecipe(k)) return;
         Share free = shares(b, k).stream().filter(i -> i.assignee.isEmpty() && !i.done && i.needed >= qty).findFirst().orElse(null);
         if (free == null) return;

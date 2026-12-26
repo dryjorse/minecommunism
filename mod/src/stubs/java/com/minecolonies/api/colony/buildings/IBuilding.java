@@ -1,5 +1,10 @@
 package com.minecolonies.api.colony.buildings;
 
+import com.minecolonies.api.colony.ICitizenData;
 import com.minecolonies.api.colony.modules.IBuildingModuleContainer;
 
-public interface IBuilding extends IBuildingModuleContainer, ICommonBuilding {}
+import java.util.Set;
+
+public interface IBuilding extends IBuildingModuleContainer, ICommonBuilding {
+    Set<ICitizenData> getAllAssignedCitizen();
+}

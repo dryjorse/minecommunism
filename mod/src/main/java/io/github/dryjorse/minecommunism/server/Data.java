@@ -49,7 +49,9 @@ final class Data {
 
     /** The build follows an order of MineColonies. low: the least that was ever still to bring, by raw resource and by goal ("g:" + id):
      *  only going below it means something new has reached the builder. end: done, cancel, gone. */
-    static final class Game { String key, at, hut, type, end; int order, level, progress; double t; Map<String, Integer> low; }
+    static final class Game { String key, at, hut, type, end; int order, level, progress, hutLevel; double t;
+        /** who works in the hut: "" nobody, null not looked yet */
+        String builder; Map<String, Integer> low; }
 
     static final class Build {
         String id, name, desc = "", colonyId = "";
@@ -57,12 +59,16 @@ final class Data {
         /** inactive: left out of tasks, nothing can be marked or taken */
         Boolean off;
         List<String> members = new ArrayList<>();
+        /** a player's own build: only they and those they invite see it, the admin does not */
+        Boolean own;
+        String author;
         /** from outside the colony, invited to this build only */
         List<String> helpers;
         List<Goal> goals = new ArrayList<>();
         String craftRoots = "[]";
         Game game;
         boolean isOff() { return Boolean.TRUE.equals(off); }
+        boolean isOwn() { return Boolean.TRUE.equals(own); }
         /** the game keeps its list, nobody edits it by hand */
         boolean led() { return game != null && game.end == null; }
     }
