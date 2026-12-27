@@ -21,13 +21,16 @@ public final class Model {
         public Map<String, String> icons;
         /** key of a thing → place chosen by the admin */
         public Map<String, String> places;
+        /** key of a decorated block's name → the block as the game writes it down */
+        public Map<String, String> looks;
 
         boolean ok() {
             return builds != null && items != null && colonies != null && recipes != null && players != null && icons != null;
         }
     }
 
-    public static class Me { public String id, name; public boolean admin; }
+    /** all: an admin who sees every colony's builds; null for the others */
+    public static class Me { public String id, name; public boolean admin; public Boolean all; }
 
     public static class Player { public String id, name, mc; public boolean admin; }
 
@@ -42,7 +45,14 @@ public final class Model {
         public String at, dim, builder;
     }
 
-    public static class Step { public String name; public long qty, made; public List<Amount> from; }
+    /** qty: needed; made: what comes out, by `out` at a time */
+    public static class Step { public String name; public long qty, made; public int out; public List<Amount> from; public Layout layout; }
+
+    /** at: table, stonecutter, furnace, cutter. cells: names row by row, "" is empty; may have none. */
+    public static class Layout { public String at; public int width; public List<String> cells; }
+
+    /** Who made a step and how many of the thing were needed then. */
+    public static class Mark { public String by; public long n; }
 
     public static class Craft { public List<Step> steps; public boolean stale; }
 
@@ -63,6 +73,8 @@ public final class Model {
         public List<String> helpers;
         public List<Goal> goals;
         public Craft craft;
+        /** key of a thing → its step of crafting is made */
+        public Map<String, Mark> steps;
         public Game game;
         /** key of a thing → how many are in the warehouse of its colony; null when nobody has looked */
         public Map<String, Integer> stock;

@@ -48,6 +48,15 @@ public final class Titles {
             // the game itself wins over other mods' things with the same name
             if (own(BuiltInRegistries.ITEM.getKey(i))) out.put(Crafting.key(n), i); else out.putIfAbsent(Crafting.key(n), i);
         }
+        // names put together from others («Кирпич Extra») and things without a Russian name
+        for (Item i : BuiltInRegistries.ITEM) {
+            if (titles.containsKey(i) || i == Items.AIR) continue;
+            String n;
+            try { n = text(new ItemStack(i).getHoverName(), lang).trim(); } catch (RuntimeException e) { continue; }
+            if (n.isEmpty()) continue;
+            titles.put(i, n);
+            out.putIfAbsent(Crafting.key(n), i);
+        }
         for (int k = 0; k < ALIAS.length; k += 2) out.put(ALIAS[k], BuiltInRegistries.ITEM.get(new ResourceLocation(ALIAS[k + 1])));
         return out;
     }
@@ -60,12 +69,17 @@ public final class Titles {
     private List<Data.Recipe> calledBy;
     private final Map<Item, String> called = new HashMap<>();
 
+    private Object edition = new Object();
+
     Titles(Core core) { this.core = core; }
+
+    /** another object each time the names have changed */
+    Object edition() { return edition; }
 
     /** names: translation key → Russian name, "" where there is none. */
     void bring(Map<String, String> names) {
         brought.putAll(names);
-        lang.clear(); titles.clear(); calledBy = null;
+        lang.clear(); titles.clear(); calledBy = null; edition = new Object();
         for (var mod : ModList.get().getMods()) {
             Path f = mod.getOwningFile().getFile().findResource("assets", mod.getModId(), "lang", "ru_ru.json");
             if (Files.exists(f)) try {
@@ -83,6 +97,16 @@ public final class Titles {
 
     /** The item with exactly this name, or null. */
     Item exact(String name) { return items.get(Crafting.key(name)); }
+
+    /** «Панель (domum_ornamentum:panel)», «Камень (stone)»: things of one name are told apart by their id. */
+    public static Item bySuffix(String name) {
+        int at = name.lastIndexOf(" (");
+        ResourceLocation id = at < 0 || !name.endsWith(")") ? null : ResourceLocation.tryParse(name.substring(at + 2, name.length() - 1));
+        Item i = id == null ? Items.AIR : BuiltInRegistries.ITEM.get(id);
+        return i == Items.AIR ? null : i;
+    }
+    /** The item behind a name of the checklist, or null. */
+    Item find(String name) { Item i = exact(name); return i != null ? i : bySuffix(name); }
 
     /** What the checklist calls the game's items: its own resources first, then names from recipes. */
     private Map<Item, String> called() {
@@ -130,7 +154,8 @@ public final class Titles {
     private static final Pattern HOLE = Pattern.compile("%(?:(\\d+)\\$)?([a-zA-Z%])");
 
     /** The text in Russian, whatever language the server speaks. */
-    String text(Component c) {
+    String text(Component c) { return text(c, lang); }
+    private static String text(Component c, Map<String, String> lang) {
         StringBuilder out = new StringBuilder();
         if (c.getContents() instanceof TranslatableContents t) {
             String form = lang.get(t.getKey());
@@ -142,13 +167,13 @@ public final class Titles {
                 if (!m.group(2).equals("%")) {
                     int k = m.group(1) == null ? next++ : Integer.parseInt(m.group(1)) - 1;
                     Object a = k >= 0 && k < t.getArgs().length ? t.getArgs()[k] : "";
-                    put = a instanceof Component x ? text(x) : String.valueOf(a);
+                    put = a instanceof Component x ? text(x, lang) : String.valueOf(a);
                 }
                 m.appendReplacement(out, Matcher.quoteReplacement(put));
             }
             m.appendTail(out);
         } else out.append(c.plainCopy().getString());
-        for (Component x : c.getSiblings()) out.append(text(x));
+        for (Component x : c.getSiblings()) out.append(text(x, lang));
         return out.toString();
     }
 }

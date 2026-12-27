@@ -8,14 +8,17 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
+import net.minecraftforge.common.crafting.IShapedRecipe;
 import net.minecraftforge.fml.ModList;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,10 +36,11 @@ final class GameRecipes {
             "lapis_lazuli", "redstone", "quartz", "raw_iron", "raw_gold", "raw_copper", "amethyst_shard", "bone", "wheat", "clay_ball", "snowball", "glowstone_dust", "gravel", "sand",
             "red_sand", "dirt", "cobblestone", "netherrack", "nether_wart", "dried_kelp", "honey_bottle", "bamboo", "ice", "sponge", "charcoal", "gunpowder", "ender_pearl");
 
-    /** One way to make a thing: every slot with the items that fit it. */
-    private record Way(ResourceLocation id, int kind, int out, List<Item[]> slots) {}
+    /** One way to make a thing: every slot with the items that fit it. cells: the slots as they lie, width in a row, -1 is empty. */
+    private record Way(ResourceLocation id, int kind, int out, List<Item[]> slots, int width, int[] cells) {}
+    private static final String[] AT = {"table", "stonecutter", "furnace"};
 
-    private Level level;
+    private RecipeManager level;
     private int size;
     private final Map<Item, List<Way>> ways = new HashMap<>();
     /** how many decorated blocks (Domum Ornamentum) the architect's cutter gives for one of each material */
@@ -46,9 +50,9 @@ final class GameRecipes {
 
     private void load(Level now) {
         var all = now.getRecipeManager().getRecipes();
-        if (now == level && all.size() == size) return;
-        level = now; size = all.size();
-        ways.clear(); cutter.clear();
+        if (now.getRecipeManager() == level && all.size() == size) return;
+        level = now.getRecipeManager(); size = all.size();
+        ways.clear(); cutter.clear(); layouts.clear();
         boolean domum = ModList.get().isLoaded("domum_ornamentum");
         for (var r : all) {
             if (domum && Domum.take(r, cutter)) continue;
@@ -57,15 +61,68 @@ final class GameRecipes {
             ItemStack out = r.getResultItem(now.registryAccess());
             if (out.isEmpty() || out.hasTag()) continue;
             List<Item[]> slots = new ArrayList<>();
+            List<Integer> cells = new ArrayList<>();
             boolean ok = true;
             for (Ingredient g : r.getIngredients()) {
+                cells.add(g.isEmpty() ? -1 : slots.size());
                 if (g.isEmpty()) continue;
                 Item[] fit = Arrays.stream(g.getItems()).map(ItemStack::getItem).filter(i -> i != Items.AIR && i != Items.BARRIER).distinct().toArray(Item[]::new);
                 if (fit.length == 0) ok = false;
                 slots.add(fit);
             }
-            if (ok && !slots.isEmpty()) ways.computeIfAbsent(out.getItem(), k -> new ArrayList<>()).add(new Way(r.getId(), kind, out.getCount(), slots));
+            if (ok && !slots.isEmpty()) ways.computeIfAbsent(out.getItem(), k -> new ArrayList<>()).add(new Way(r.getId(), kind, out.getCount(), slots,
+                    r instanceof IShapedRecipe<?> s ? s.getRecipeWidth() : slots.size() == 1 ? 1 : slots.size() <= 4 ? 2 : 3, cells.stream().mapToInt(c -> c).toArray()));
         }
+    }
+
+    /** by recipe; a changed one is another object */
+    private final Map<Data.Recipe, Crafting.Layout> layouts = new IdentityHashMap<>();
+    private Object named;
+
+    /** How the game makes what this recipe says, or null when it does not make it so. */
+    Crafting.Layout layout(Data.Recipe r, Level now) {
+        if (!titles.ready()) return null;
+        if (core.d.looks.containsKey(Crafting.key(r.name))) return new Crafting.Layout("cutter", 0, List.of());
+        load(now);
+        if (named != titles.edition() || layouts.size() > 2 * MAX_KEPT) { named = titles.edition(); layouts.clear(); }
+        if (!layouts.containsKey(r)) layouts.put(r, lay(r));
+        return layouts.get(r);
+    }
+    private static final int MAX_KEPT = 5000;
+
+    private Crafting.Layout lay(Data.Recipe r) {
+        Item made = titles.find(r.name);
+        Map<Item, Integer> left = new LinkedHashMap<>();
+        Map<Item, String> names = new HashMap<>();
+        for (Data.Amount a : r.from) {
+            Item i = titles.find(a.name);
+            if (i == null) return null;
+            left.merge(i, a.qty, Integer::sum); names.put(i, a.name);
+        }
+        int pieces = left.values().stream().mapToInt(n -> n).sum();
+        Way best = null;
+        Item[] put = null;
+        for (Way w : made == null ? List.<Way>of() : ways.getOrDefault(made, List.of())) {
+            if (w.out != r.out || w.slots.size() != pieces || best != null && (best.kind < w.kind || best.kind == w.kind && best.id.compareTo(w.id) <= 0)) continue;
+            Item[] in = new Item[pieces];
+            if (fill(w, 0, new LinkedHashMap<>(left), in)) { best = w; put = in; }
+        }
+        if (best == null) return null;
+        List<String> cells = new ArrayList<>();
+        for (int c : best.cells) cells.add(c < 0 ? "" : names.get(put[c]));
+        return new Crafting.Layout(AT[best.kind], best.width, cells);
+    }
+    /** Puts what the recipe takes into the slots, each where it fits. */
+    private static boolean fill(Way w, int at, Map<Item, Integer> left, Item[] put) {
+        if (at == put.length) return true;
+        for (var e : left.entrySet()) {
+            if (e.getValue() == 0 || !Arrays.asList(w.slots.get(at)).contains(e.getKey())) continue;
+            put[at] = e.getKey();
+            e.setValue(e.getValue() - 1);
+            if (fill(w, at + 1, left, put)) return true;
+            e.setValue(e.getValue() + 1);
+        }
+        return false;
     }
 
     /** Touched only with Domum Ornamentum installed. */

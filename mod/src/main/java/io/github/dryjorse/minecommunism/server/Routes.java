@@ -82,6 +82,7 @@ final class Routes {
         s.addProperty("v", d.v);
         JsonObject me = new JsonObject();
         me.addProperty("id", u.id); me.addProperty("name", u.name); me.addProperty("admin", u.admin);
+        if (u.admin) me.addProperty("all", core.seesAll(u));
         s.add("me", me);
         JsonArray builds = new JsonArray();
         Set<String> ids = new HashSet<>();
@@ -95,7 +96,7 @@ final class Routes {
         List<Share> items = d.items.stream().filter(i -> ids.contains(i.buildId)).toList();
         List<Recipe> recipes = d.recipes;
         Map<String, String> icons = d.icons, places = d.places;
-        if (!u.admin) {
+        if (!core.seesAll(u)) {
             // recipes brought for another colony's secret build would give its things away, and so would an icon or a place
             Set<String> used = Crafting.reachable(d.recipes, things);
             recipes = d.recipes.stream().filter(r -> r.game == null || used.contains(key(r.name))).toList();
@@ -107,11 +108,16 @@ final class Routes {
             icons = new LinkedHashMap<>(icons); icons.keySet().retainAll(known);
             places = new LinkedHashMap<>(places); places.keySet().retainAll(known);
         }
+        Map<String, String> looks = new LinkedHashMap<>(d.looks);
+        Set<String> seen = new HashSet<>();
+        for (String n : things) seen.add(key(n));
+        looks.keySet().retainAll(seen);
         s.add("builds", builds);
         s.add("items", Core.GSON.toJsonTree(items));
         s.add("recipes", Core.GSON.toJsonTree(recipes));
         s.add("icons", Core.GSON.toJsonTree(icons));
         s.add("places", Core.GSON.toJsonTree(places));
+        s.add("looks", Core.GSON.toJsonTree(looks));
         JsonArray colonies = new JsonArray();
         for (Colony c : d.colonies) {
             JsonObject o = Core.GSON.toJsonTree(c).getAsJsonObject();
@@ -157,11 +163,16 @@ final class Routes {
         }
         JsonObject c = Core.GSON.toJsonTree(craft).getAsJsonObject();
         c.addProperty("stale", !Core.signature(craft.roots()).equals(b.craftRoots));
+        for (int k = 0; k < craft.steps().size(); k++) {
+            Crafting.Layout l = core.layout(craft.steps().get(k).name());
+            if (l != null) c.getAsJsonArray("steps").get(k).getAsJsonObject().add("layout", Core.GSON.toJsonTree(l));
+        }
         o.add("craft", c);
         Map<String, Integer> stock = core.stock.get(b.colonyId);
         if (stock != null) {
             JsonObject in = new JsonObject();
             for (Crafting.Qty r : craft.roots()) shown.add(key(r.name()));
+            for (Crafting.Step x : craft.steps()) shown.add(key(x.name()));
             for (String k : shown) if (stock.getOrDefault(k, 0) > 0) in.addProperty(k, stock.get(k));
             o.add("stock", in);
         }
@@ -186,6 +197,11 @@ final class Routes {
         switch (p[0]) {
             case "items" -> { if (p[1] == null) add(u, m, b); else share(u, m, p, b); }
             case "builds" -> { if (p[1] == null) create(u, m, b, more); else build(u, m, p, b, more); }
+            case "me" -> {
+                if (!m.equals("PATCH")) throw unknown();
+                if (!u.admin) throw new Refuse(403, "Это может только админ");
+                u.all = yes(b, "all") ? true : null;
+            }
             default -> admin(u, m, p, b, more);
         }
     }
@@ -288,6 +304,12 @@ final class Routes {
             Integer made = number(b, "made");
             if (made == null) throw new Refuse(400, NUMBER);
             g.made = Math.min(made, g.qty);
+            return;
+        }
+        if (m.equals("PATCH") && what.equals("steps")) {
+            if (!core.canMark(u, bl)) throw new Refuse(403, "Отмечать могут участники постройки");
+            if (bl.isOff()) throw new Refuse(409, OFF);
+            core.mark(bl, u, raw(b, "name"), yes(b, "done"));
             return;
         }
         if (!core.canManage(u, bl)) throw new Refuse(403, MANAGE);

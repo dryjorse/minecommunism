@@ -18,7 +18,10 @@ final class Crafting {
     private static final long CAP = 1_000_000_000_000L; // keeps absurd chains from overflowing
 
     record Qty(String name, long qty) {}
-    record Step(String name, long qty, long made, List<Qty> from) {}
+    /** out: how many one craft gives */
+    record Step(String name, long qty, long made, int out, List<Qty> from) {}
+    /** How a thing is made in the game. at: table, stonecutter, furnace, cutter (the architect's). cells: what lies where, row by row, "" is empty; no cells when only the place is known. */
+    record Layout(String at, int width, List<String> cells) {}
     record Result(List<Step> steps, List<Qty> roots) {}
 
     static String key(String s) { return s == null ? "" : s.trim().toLowerCase(Locale.ROOT).replace('ё', 'е'); }
@@ -65,7 +68,7 @@ final class Crafting {
             List<Qty> from = new ArrayList<>();
             for (Data.Amount f : r.from) from.add(new Qty(f.name, Math.min(CAP, f.qty * crafts)));
             for (Qty f : from) add(need, f.name, f.qty);
-            steps.add(new Step(r.name, qty, crafts * r.out, from));
+            steps.add(new Step(r.name, qty, crafts * r.out, r.out, from));
         }
         return new Result(steps, roots);
     }

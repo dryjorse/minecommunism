@@ -314,20 +314,42 @@ abstract class Ui extends Screen {
     void icon(String name, int x, int y, int size) {
         if (hidden(y, size)) return;
         ItemStack st = Names.item(name);
-        if (!st.isEmpty()) {
-            g.pose().pushPose();
-            g.pose().translate(x, y, 0);
-            g.pose().scale(size / 16f, size / 16f, 1);
-            g.renderItem(st, 0, 0);
-            g.pose().popPose();
-            return;
-        }
+        if (!st.isEmpty()) { icon(st, x, y, size); return; }
         ResourceLocation pic = Store.get().icon(name);
         if (pic != null) { RenderSystem.enableBlend(); g.blit(pic, x, y, size, size, 0, 0, 1, 1, 1, 1); return; }
         int c = Names.color(name), e = Math.max(1, size / 8);
         box(x, y, size, size, c, line);
         rect(x + 1, y + 1, size - 2, e, 0x40FFFFFF); rect(x + 1, y + size - 1 - e, size - 2, e, 0x40000000);
         rect(x + size / 4, y + size / 3, e, e, 0x30000000); rect(x + size * 5 / 8, y + size / 2, e, e, 0x30FFFFFF);
+    }
+
+    void icon(ItemStack st, int x, int y, int size) {
+        if (hidden(y, size)) return;
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().scale(size / 16f, size / 16f, 1);
+        g.enableScissor(x - 1, y - 1, x + size + 1, y + size + 1); // some blocks are bigger than their place
+        g.renderItem(st, 0, 0);
+        g.disableScissor();
+        g.pose().popPose();
+    }
+    /** a slot of the game's own windows with a thing in it; `name` "" is empty, `count` "" says nothing */
+    void slot(String name, String count, int x, int y, int size) {
+        rect(x, y, size, size, 0xFF8B8B8B);
+        rect(x, y, size, 1, 0xFF373737); rect(x, y, 1, size, 0xFF373737);
+        rect(x, y + size - 1, size, 1, WHITE); rect(x + size - 1, y, 1, size, WHITE);
+        if (name.isEmpty()) return;
+        icon(name, x + 2, y + 2, size - 4);
+        tip(x, y, size, size, name);
+        if (count.isEmpty() || hidden(y, size)) return;
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 200); // above the item
+        g.drawString(font, count, x + size - 1 - width(count), y + size - 9, WHITE, true);
+        g.pose().popPose();
+    }
+    void arrow(int x, int y, int color) {
+        rect(x, y + 3, 12, 3, color);
+        for (int k = 0; k < 5; k++) rect(x + 12 + k, y + k, 1, 9 - 2 * k, color);
     }
 
     /** the player's real face when they are online, else the first letter as on the site */

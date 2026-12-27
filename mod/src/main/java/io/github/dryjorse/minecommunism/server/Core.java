@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
 import static io.github.dryjorse.minecommunism.server.Crafting.key;
@@ -66,6 +67,8 @@ final class Core {
     final Map<String, Snap> undos = new HashMap<>();
     /** colony id → key of a thing → how many are in its warehouse, as last seen */
     final Map<String, Map<String, Integer>> stock = new HashMap<>();
+    /** how the game makes a thing, or null; set when there is a game to ask */
+    Function<Recipe, Crafting.Layout> layouts = r -> null;
     /** keys of the colonies the game has now: a linked one that is not here may be deleted */
     final Set<String> present = new HashSet<>();
     private List<Recipe> indexed;
@@ -128,6 +131,7 @@ final class Core {
         return byKey;
     }
     boolean hasRecipe(String k) { return recipes().containsKey(k); }
+    Crafting.Layout layout(String name) { Recipe r = recipes().get(key(name)); return r == null ? null : layouts.apply(r); }
     Crafting.Result breakdown(List<Qty> goals) { return Crafting.breakdown(recipes(), goals); }
 
     private static double weight(String name) {
@@ -151,8 +155,10 @@ final class Core {
     }
 
     // ---------- who sees and manages what
-    // Three kinds. Own: its author and whom they invite, not even the admin. Of a colony (colonyId): that colony, the admin and the
-    // build's helpers. Otherwise it is everybody's.
+    // Three kinds. Own: its author and whom they invite, not even the admin. Of a colony (colonyId): that colony, the build's helpers and
+    // the admin who asked to see all. Otherwise it is everybody's.
+
+    boolean seesAll(User u) { return u.admin && Boolean.TRUE.equals(u.all); }
 
     boolean partOf(Build b, String pid) {
         if (b.helpers != null && b.helpers.contains(pid)) return true;
@@ -161,7 +167,7 @@ final class Core {
         Colony c = colony(b.colonyId);
         return c != null && c.members.contains(pid);
     }
-    boolean canSee(User u, Build b) { return b != null && (u.admin && !b.isOwn() || partOf(b, u.id)); }
+    boolean canSee(User u, Build b) { return b != null && (seesAll(u) && !b.isOwn() || partOf(b, u.id)); }
     boolean canManage(User u, Build b) {
         if (b.isOwn()) return u.id.equals(b.author);
         if (u.admin) return true;
@@ -377,6 +383,43 @@ final class Core {
         checkGoals(goals);
         b.goals = goals;
         sync(b, "");
+    }
+
+    // ---------- crafting step by step
+
+    /** The step is made, or not after all. A goal of a build kept by hand is made with it. */
+    void mark(Build b, User u, String name, boolean done) {
+        String k = key(name);
+        List<Crafting.Step> now = breakdown(demand(b.goals)).steps();
+        Map<String, Data.Mark> marks = b.steps == null ? new LinkedHashMap<>() : new LinkedHashMap<>(b.steps);
+        Goal g = b.led() ? null : b.goals.stream().filter(x -> key(x.name).equals(k)).findFirst().orElse(null);
+        if (done) {
+            Crafting.Step s = now.stream().filter(x -> key(x.name()).equals(k)).findFirst().orElseThrow(() -> new Refuse(409, "Этот шаг уже не нужен"));
+            Data.Mark old = marks.get(k), m = new Data.Mark();
+            m.by = u.id; m.n = s.qty(); m.was = old != null ? old.was : g == null ? 0 : g.made;
+            marks.put(k, m);
+            if (g != null) g.made = g.qty;
+        } else {
+            Data.Mark m = marks.remove(k);
+            if (g != null && g.made >= g.qty) g.made = m == null || m.was >= g.qty ? 0 : m.was;
+        }
+        Set<String> real = new HashSet<>();
+        for (Crafting.Step s : now) real.add(key(s.name()));
+        marks.keySet().retainAll(real);
+        b.steps = marks.isEmpty() ? null : marks;
+    }
+
+    private static final int LOOKS_MAX = 2000;
+    /** What a decorated block looks like. Says whether that is news. */
+    boolean look(String name, String item) {
+        if (item.equals(d.looks.get(key(name)))) return false;
+        if (d.looks.size() >= LOOKS_MAX) { // of builds long gone
+            Set<String> used = new HashSet<>();
+            for (Build b : d.builds) for (Goal g : b.goals) used.add(key(g.name));
+            d.looks.keySet().retainAll(used);
+        }
+        d.looks.put(key(name), item);
+        return true;
     }
 
     // ---------- members and shares

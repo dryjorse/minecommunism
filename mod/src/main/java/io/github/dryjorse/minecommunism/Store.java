@@ -148,7 +148,7 @@ public final class Store {
 
     private void rebuild() {
         Model.State s = new Model.State();
-        s.v = server.v; s.me = server.me; s.colonies = server.colonies; s.recipes = server.recipes; s.players = server.players; s.icons = server.icons; s.places = server.places;
+        s.v = server.v; s.me = server.me; s.colonies = server.colonies; s.recipes = server.recipes; s.players = server.players; s.icons = server.icons; s.places = server.places; s.looks = server.looks;
         s.items = new ArrayList<>(server.items.size());
         for (Model.Item i : server.items) {
             Draft d = drafts.get(i.id);
@@ -161,7 +161,7 @@ public final class Store {
         for (Model.Build b : server.builds) {
             if (b.goals.stream().noneMatch(g -> drafts.containsKey(g.id))) { s.builds.add(b); continue; }
             Model.Build c = new Model.Build();
-            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.helpers = b.helpers; c.craft = b.craft; c.game = b.game; c.stock = b.stock;
+            c.id = b.id; c.name = b.name; c.desc = b.desc; c.colonyId = b.colonyId; c.created = b.created; c.off = b.off; c.members = b.members; c.helpers = b.helpers; c.craft = b.craft; c.game = b.game; c.stock = b.stock; c.own = b.own; c.author = b.author; c.steps = b.steps;
             c.goals = new ArrayList<>();
             for (Model.Goal g : b.goals) {
                 Model.Goal x = new Model.Goal();
@@ -211,6 +211,9 @@ public final class Store {
         draft(g.id, "/api/builds/" + b.id + "/goals/" + g.id + "/made", Math.max(0, Math.min(g.qty, made)), null);
     }
     void take(Model.Item i) { write("POST", "/api/items/" + i.id + "/take", null); }
+
+    /** A decorated block as the game writes it down, or null. */
+    String look(String name) { return view == null || view.looks == null ? null : view.looks.get(Names.key(name)); }
 
     // ---------- the admin's pictures, for things the game does not have
 

@@ -11,6 +11,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.TagParser;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -34,15 +36,23 @@ final class Names {
     private static final Map<String, Integer> COLORS = new LinkedHashMap<>();
     private static final List<String> PRESETS = new ArrayList<>();
     private static Map<String, Item> items;
-    private static final Map<String, ItemStack> FOUND = new HashMap<>();
+    private static final Map<String, ItemStack> FOUND = new HashMap<>(), LOOKS = new HashMap<>();
 
     static String key(String s) { return s.trim().toLowerCase(Locale.ROOT).replace('ё', 'е'); }
 
     /** The game's item for a name, or an empty stack. The Russian names are used whatever language the game is in. */
     static ItemStack item(String name) {
+        String look = Store.get().look(name);
+        if (look != null) {
+            ItemStack s = LOOKS.computeIfAbsent(look, k -> {
+                try { return ItemStack.of(TagParser.parseTag(k)); } catch (CommandSyntaxException | RuntimeException e) { MineCommunism.LOG.warn("Cannot read {}: {}", k, e.toString()); return ItemStack.EMPTY; }
+            });
+            if (!s.isEmpty()) return s;
+        }
         return FOUND.computeIfAbsent(key(name), k -> {
             if (items == null) items = loadItems();
             Item i = items.get(k);
+            if (i == null) i = Titles.bySuffix(k);
             if (i == null) { // «Земля (временные блоки)» → «Земля»
                 String best = "";
                 for (String n : items.keySet()) if (n.length() > best.length() && k.startsWith(n + " (")) best = n;

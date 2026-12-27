@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** «Мои задания» and «Постройки». */
-public class ChecklistScreen extends ManageScreen {
+public class ChecklistScreen extends CraftScreen {
     static final int STACK = 64;
     enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
 
@@ -73,7 +73,7 @@ public class ChecklistScreen extends ManageScreen {
         else if (tab == Tab.PLAYERS) end = players(x, y, cw);
         else {
             Model.Build b = buildById.get(buildId);
-            end = b == null ? builds(x, y, cw) : build(b, x, y, cw);
+            end = b == null ? builds(x, y, cw) : crafting() ? craft(b, x, y, cw, top, bottom) : build(b, x, y, cw);
         }
         contentH = end + 8 - y + 8;
         unclip();
@@ -88,6 +88,7 @@ public class ChecklistScreen extends ManageScreen {
         end(mouseX, mouseY);
     }
 
+    @Override void toTop() { scroll = 0; }
     @Override void leaveBuild(String id) { tab = Tab.BUILDS; buildId = id; scroll = 0; }
 
     private void index() {
@@ -111,6 +112,15 @@ public class ChecklistScreen extends ManageScreen {
         boolean dark = MineCommunism.DARK.get();
         button(dark ? "☀" : "☾", x, y0 + 5, 16, Look.PLAIN, true, () -> { MineCommunism.DARK.set(!dark); theme(!dark); });
         tip(x, y0 + 5, 16, BTN_H, dark ? "Светлое окно" : "Тёмное окно");
+        if (s != null && s.me.all != null) { // the admin: as a player, or everything
+            boolean all = s.me.all;
+            int aw = buttonWidth("Все постройки");
+            x -= aw + 3;
+            button("Все постройки", x, y0 + 5, all ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("all", !all),
+                    r -> all ? "Видны только ваши колонии, личные постройки и те, куда вас пригласили" : "Режим админа: видны постройки всех колоний", null));
+            if (all) box(x + aw / 2 - 8, y0 + 5 + BTN_H, 16, 2, GOLD, GOLD);
+            tip(x, y0 + 5, aw, BTN_H, all ? "Включено: видны все колонии. Нажмите, чтобы скрыть чужие" : "Выключено: чужие постройки скрыты. Нажмите, чтобы видеть все");
+        }
         int tx = x0 + 8;
         for (Tab t : Tab.values()) {
             int tw = width(t.label) + 16;
@@ -382,6 +392,7 @@ public class ChecklistScreen extends ManageScreen {
         List<Model.Item> its = itemsOf(b);
         return card(x, y + BTN_H + 6, cw, line, y1 -> {
             int yy = buildHead(b, its, x, y1, cw) + 6;
+            yy = craftLink(b, left(its) == 0, x + 10, yy, cw - 20) + (b.craft == null || b.craft.steps == null || b.craft.steps.isEmpty() ? 0 : 4);
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
@@ -424,15 +435,6 @@ public class ChecklistScreen extends ManageScreen {
             text("Рецепты изменились.", x, y + 4, mid);
             button("Пересчитать", x + width("Рецепты изменились.") + 6, y, Look.PLAIN, !working, () -> run("POST", "/api/builds/" + b.id + "/recalc", null, z -> "Сырьё пересчитано", null));
             y += BTN_H + 4;
-        }
-        if (b.craft != null && b.craft.steps != null && !b.craft.steps.isEmpty()) {
-            y = fold("steps:" + b.id, "Весь крафт по шагам", x, y, cw);
-            if (toggled.getOrDefault("steps:" + b.id, false)) for (int k = b.craft.steps.size() - 1, n = 1; k >= 0; k--, n++) {
-                Model.Step st = b.craft.steps.get(k);
-                StringBuilder from = new StringBuilder();
-                for (Model.Amount a : st.from) from.append(from.isEmpty() ? "" : " + ").append(a.name).append(' ').append(a.qty);
-                y = wrap(n + ". " + from + " → " + st.name + " " + st.made + (st.made > st.qty ? " (останется " + (st.made - st.qty) + ")" : ""), x + 8, y, cw - 8, ink) + 1;
-            }
         }
         return y;
     }

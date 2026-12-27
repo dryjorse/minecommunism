@@ -75,7 +75,9 @@ public final class Stage {
                 Object worker = call(hut, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule"), (java.util.function.Predicate<Object>) m -> true);
                 MineCommunism.LOG.info("[shots] hut {} hired {}", hut, call(worker, "assignCitizen", data));
             }
-            case "order" -> { call(hut, "requestUpgrade", player, hutPos); MineCommunism.LOG.info("[shots] orders {}", call(call(founded, "getWorkManager"), "getWorkOrders")); }
+            case "order" -> { // "order 3": the hut is taken for a second-level one and ordered up to the third
+                if (a.length > 0 && a[0].matches("\\d")) call(hut, "setBuildingLevel", Integer.parseInt(a[0]) - 1);
+                call(hut, "requestUpgrade", player, hutPos); MineCommunism.LOG.info("[shots] orders {}", call(call(founded, "getWorkManager"), "getWorkOrders")); }
             case "place" -> { // what the builder does with every block: takes it out of the hut and off the list
                 var stack = new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation(a[0])));
                 int n = Integer.parseInt(a[1]);

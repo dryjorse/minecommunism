@@ -61,7 +61,9 @@ public final class Host {
         titles = new Titles(core);
         titles.bring(vault.names());
         routes = new Routes(core);
-        colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, new Follow(core, CALM_MS), titles) : null;
+        GameRecipes recipes = new GameRecipes(core, titles);
+        core.layouts = r -> recipes.layout(r, server.overworld());
+        colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, new Follow(core, CALM_MS), titles, recipes) : null;
         if (!titles.ready()) MineCommunism.LOG.info("The checklist waits for Russian names: they come from the game of the first operator with the mod who joins");
     }
 

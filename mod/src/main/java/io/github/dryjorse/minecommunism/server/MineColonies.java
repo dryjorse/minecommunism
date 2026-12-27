@@ -13,6 +13,8 @@ import com.minecolonies.core.colony.buildings.modules.BuildingResourcesModule;
 import com.minecolonies.core.colony.buildings.utils.BuildingBuilderResource;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -35,7 +37,7 @@ import java.util.stream.Collectors;
 final class MineColonies {
     /** MineColonies may also list stand-ins that are not players */
     private static final Pattern NICK = Pattern.compile("[\\p{L}\\p{N}_.\\- ]{2,32}");
-    private static final int MAX_THINGS = 400, MAX_COUNT = 1_000_000;
+    private static final int MAX_THINGS = 400, MAX_COUNT = 1_000_000, MAX_LOOK = 4000;
 
     private final Core core;
     private final Follow follow;
@@ -48,10 +50,7 @@ final class MineColonies {
     /** what was in each place of a warehouse when it was last loaded */
     private final Map<String, Map<BlockPos, Map<String, Integer>>> stores = new HashMap<>();
 
-    MineColonies(Core core, Follow follow, Titles titles) {
-        this.core = core; this.follow = follow; this.titles = titles;
-        recipes = new GameRecipes(core, titles);
-    }
+    MineColonies(Core core, Follow follow, Titles titles, GameRecipes recipes) { this.core = core; this.follow = follow; this.titles = titles; this.recipes = recipes; }
 
     private static String key(IColony c) { return c.getDimension().location() + "|" + c.getID(); }
     private static String at(BlockPos p) { return p.getX() + "," + p.getY() + "," + p.getZ(); }
@@ -107,6 +106,23 @@ final class MineColonies {
             boolean same = before != null && before.get(0) == what.get(0) && before.subList(1, before.size()).equals(what.subList(1, what.size()));
             return same ? List.of() : recipes.forThings(wanted, c.getWorld());
         }, true);
+        looks(key(c), wanted);
+    }
+
+    /** Decorated blocks as they are, for the players' windows. */
+    private void looks(String key, List<ItemStack> wanted) {
+        Map<String, String> by = new HashMap<>();
+        for (ItemStack s : wanted) {
+            if (GameRecipes.materials(s).isEmpty()) continue;
+            CompoundTag t = new CompoundTag();
+            t.putString("id", BuiltInRegistries.ITEM.getKey(s.getItem()).toString()); t.putByte("Count", (byte) 1); t.put("tag", s.getTag().copy());
+            String as = t.toString();
+            if (as.length() <= MAX_LOOK) by.put(Titles.id(s), as);
+        }
+        boolean news = false;
+        for (Data.Build b : core.d.builds) if (b.led() && key.equals(b.game.key))
+            for (Data.Goal g : b.goals) if (by.containsKey(g.item)) news |= core.look(g.name, by.get(g.item));
+        if (news) core.save();
     }
 
     private Follow.Hut hut(IBuilding b, IBuilderWorkOrder o, BuildingResourcesModule m, List<ItemStack> wanted) {

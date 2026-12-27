@@ -22,8 +22,12 @@ final class Data {
     /** key of a thing → name of its picture's file */
     Map<String, String> icons = new LinkedHashMap<>();
 
-    /** mc: the nick in the game when it differs from the name (accounts brought from the site). admin: an operator, as of the last visit. */
-    static final class User { String id, name, mc; boolean admin; double created; }
+    /** key of a decorated block's name → the block itself, as the game writes it down: its name alone does not tell what it looks like */
+    Map<String, String> looks = new LinkedHashMap<>();
+
+    /** mc: the nick in the game when it differs from the name (accounts brought from the site). admin: an operator, as of the last visit.
+     *  all: the admin wants to see every colony's builds, not only what a player would. */
+    static final class User { String id, name, mc; boolean admin; Boolean all; double created; }
 
     static final class Amount {
         String name; int qty;
@@ -53,6 +57,9 @@ final class Data {
         /** who works in the hut: "" nobody, null not looked yet */
         String builder; Map<String, Integer> low; }
 
+    /** A step of crafting is made: by whom, how many were needed then, how many of a goal were marked before. */
+    static final class Mark { String by; long n; int was; }
+
     static final class Build {
         String id, name, desc = "", colonyId = "";
         double created;
@@ -66,6 +73,8 @@ final class Data {
         List<String> helpers;
         List<Goal> goals = new ArrayList<>();
         String craftRoots = "[]";
+        /** key of a thing → its step of crafting is made */
+        Map<String, Mark> steps;
         Game game;
         boolean isOff() { return Boolean.TRUE.equals(off); }
         boolean isOwn() { return Boolean.TRUE.equals(own); }
@@ -108,6 +117,7 @@ final class Data {
         if (noGame == null) noGame = new ArrayList<>();
         if (places == null) places = new HashMap<>();
         if (icons == null) icons = new HashMap<>();
+        if (looks == null) looks = new LinkedHashMap<>();
         for (Colony c : colonies) { if (c.owner == null) c.owner = ""; if (c.members == null) c.members = new ArrayList<>(); }
         for (Build b : builds) {
             if (b.desc == null) b.desc = "";
