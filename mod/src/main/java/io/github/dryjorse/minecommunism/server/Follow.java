@@ -118,11 +118,11 @@ final class Follow {
     }
 
     private void hut(Colony c, Build b, Hut h) {
-        // empty: the server has restarted and the builder counts anew
-        if (!h.items.isEmpty()) list(b, h.items, b.colonyId.equals(c.id) ? c.owner : "");
+        // empty: the server has restarted and the builder counts anew; till then the list and the progress stay as they were
+        if (!h.items.isEmpty()) { list(b, h.items, b.colonyId.equals(c.id) ? c.owner : ""); b.game.progress = h.progress; }
         if (b.game.end != null) { b.game.end = null; b.off = null; }
         seen.put(b.id, System.currentTimeMillis());
-        b.game.hut = h.hut; b.game.level = h.level; b.game.type = h.type; b.game.progress = h.progress;
+        b.game.hut = h.hut; b.game.level = h.level; b.game.type = h.type;
         b.game.builder = h.builder; b.game.hutLevel = h.hutLevel;
     }
 
