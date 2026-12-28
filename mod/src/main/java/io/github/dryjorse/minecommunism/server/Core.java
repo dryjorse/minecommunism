@@ -67,6 +67,8 @@ final class Core {
     final Map<String, Snap> undos = new HashMap<>();
     /** colony id → key of a thing → how many are in its warehouse, as last seen */
     final Map<String, Map<String, Integer>> stock = new HashMap<>();
+    /** who of the players here needs the night: with nobody one sleeper is enough */
+    List<String> awake = List.of();
     /** how the game makes a thing, or null; set when there is a game to ask */
     Function<Recipe, Crafting.Layout> layouts = r -> null;
     /** keys of the colonies the game has now: a linked one that is not here may be deleted */

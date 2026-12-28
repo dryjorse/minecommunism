@@ -131,6 +131,16 @@ public class ChecklistScreen extends CraftScreen {
             if (s != null) hit(tx, tabsY, tw, lh, () -> { click(); tab = t; buildId = ""; scroll = 0; });
             tx += tw + 3;
         }
+        if (s != null && s.awake != null) {
+            boolean night = s.me.night;
+            String label = night ? "Мне нужна ночь ✔" : "Мне нужна ночь";
+            if (tx + buttonWidth(label) + 6 > x0 + w) label = "Ночь";
+            int nw = buttonWidth(label), nx = x0 + w - 6 - nw, ny = tabsY - 1;
+            button(label, nx, ny, night ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("night", !night),
+                    r -> night ? "Вы больше не держите ночь" : "Пока вы на сервере, ночь пропускается, только если спят все", null));
+            tip(nx, ny, nw, BTN_H, (s.awake.isEmpty() ? "Сейчас хватает одного спящего. " : "Спать должны все, ночь нужна: " + String.join(", ", s.awake) + ". ")
+                    + (night ? "Нажмите, если ночь вам больше не нужна" : "Нажмите, если ночь нужна вам"));
+        }
         // the strip of grass and dirt under the header
         int dy = tabsY + lh;
         for (int i = 0; i < w; i += 4) {

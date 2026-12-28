@@ -164,6 +164,19 @@ final class Follow {
         if (waiting && now - told >= calmMs) { told = now; waiting = false; core.save(); }
     }
 
+    /** Takes away what was once made for these huts: before 0.7.3 the shafts of miners were followed too. */
+    void forget(String key, Set<String> huts) {
+        List<Build> gone = of(key).stream().filter(b -> huts.contains(b.game.hut)).toList();
+        if (gone.isEmpty()) return;
+        for (Build b : gone) {
+            core.d.items.removeIf(i -> i.buildId.equals(b.id));
+            core.dropUndo(b.id);
+            seen.remove(b.id);
+        }
+        core.d.builds.removeAll(gone);
+        core.save();
+    }
+
     private void close(Build b, Report r, long now) {
         Data.Game g = b.game;
         if ("done".equals(g.end) || r.orders.contains(order(g.order, g.at))) return;

@@ -83,7 +83,9 @@ final class Routes {
         JsonObject me = new JsonObject();
         me.addProperty("id", u.id); me.addProperty("name", u.name); me.addProperty("admin", u.admin);
         if (u.admin) me.addProperty("all", core.seesAll(u));
+        me.addProperty("night", Boolean.TRUE.equals(u.night));
         s.add("me", me);
+        s.add("awake", Core.GSON.toJsonTree(core.awake));
         JsonArray builds = new JsonArray();
         Set<String> ids = new HashSet<>();
         List<String> names = new ArrayList<>(Core.presets()), things = new ArrayList<>();
@@ -199,6 +201,7 @@ final class Routes {
             case "builds" -> { if (p[1] == null) create(u, m, b, more); else build(u, m, p, b, more); }
             case "me" -> {
                 if (!m.equals("PATCH")) throw unknown();
+                if (b.has("night")) { u.night = yes(b, "night") ? true : null; return; }
                 if (!u.admin) throw new Refuse(403, "Это может только админ");
                 u.all = yes(b, "all") ? true : null;
             }

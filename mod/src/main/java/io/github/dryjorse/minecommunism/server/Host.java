@@ -4,8 +4,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import io.github.dryjorse.minecommunism.MineCommunism;
 import io.github.dryjorse.minecommunism.Net;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -20,6 +23,7 @@ import java.io.IOException;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -80,12 +84,28 @@ public final class Host {
         ticks++;
         if (ticks % 40 == 0 && colonies != null && !broken) look(ticks % 80 == 0, ticks % 400 == 0);
         if (ticks % 40 == 20 && colonies != null && !racksBroken) racks();
+        if (ticks % 10 == 5) nights();
         if (ticks % SAVE_TICKS == 0) save();
         if (ticks % 4 == 0 && told != core.d.v) {
             told = core.d.v;
             for (UUID id : watching) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.changed(p, told); }
         }
     }
+    /** One sleeper is enough to skip the night, unless somebody here needs it: then everyone has to sleep. */
+    private void nights() {
+        List<String> awake = server.getPlayerList().getPlayers().stream().map(p -> core.byNick(p.getGameProfile().getName()))
+                .filter(u -> u != null && Boolean.TRUE.equals(u.night)).map(u -> u.name).sorted().toList();
+        GameRules.IntegerValue rule = server.getGameRules().getRule(GameRules.RULE_PLAYERS_SLEEPING_PERCENTAGE);
+        int need = awake.isEmpty() ? 0 : 100;
+        if (rule.get() != need) rule.set(need, server);
+        if (awake.equals(core.awake)) return;
+        core.awake = awake;
+        core.d.v++; // seen by the players, but nothing to keep
+        server.getPlayerList().broadcastSystemMessage(Component.literal(awake.isEmpty()
+                ? "Ночь больше никому не нужна: чтобы её пропустить, достаточно одного спящего"
+                : "Нужна ночь: " + String.join(", ", awake) + ". Чтобы её пропустить, спать должны все").withStyle(ChatFormatting.GOLD), false);
+    }
+
     private void look(boolean builders, boolean stock) {
         try { colonies.look(builders, stock); }
         catch (RuntimeException | LinkageError e) {

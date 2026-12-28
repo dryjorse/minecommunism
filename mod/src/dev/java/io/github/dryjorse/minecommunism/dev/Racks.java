@@ -23,6 +23,7 @@ import java.util.Map;
 public final class Racks {
     private static Object manager, colony, sawmill, workshop, builder, other, rack, taughtAgain;
     private static Object early;
+    private static boolean brought;
 
     @GameTest(template = "empty", timeoutTicks = 700) public static void sawmillGetsOrdersForRacks(GameTestHelper h) throws Exception {
         if (!ModList.get().isLoaded("minecolonies") || !bring(h.getLevel()) || !find()) { MineCommunism.LOG.info("[racks] no colony to look at"); h.succeed(); return; }
@@ -76,9 +77,11 @@ public final class Racks {
     }
 
     /** A test server has no list of known players, and MineColonies does not load colonies without one. */
-    private static boolean bring(net.minecraft.server.level.ServerLevel level) throws Exception {
+    public static boolean bring(net.minecraft.server.level.ServerLevel level) throws Exception {
         java.io.File f = new java.io.File("colonies.dat");
         if (!f.exists()) return false;
+        if (brought) return true;
+        brought = true;
         var services = net.minecraft.server.MinecraftServer.class.getDeclaredField("services");
         services.setAccessible(true);
         var s = (net.minecraft.server.Services) services.get(level.getServer());

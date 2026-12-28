@@ -44,7 +44,7 @@ public final class Stage {
     private static net.minecraft.core.BlockPos hutPos, storePos;
 
     /** The first public method with this name that takes these arguments. */
-    static Object call(Object on, String name, Object... args) throws Exception {
+    public static Object call(Object on, String name, Object... args) throws Exception {
         Class<?> c = on instanceof Class<?> k ? k : on.getClass();
         for (var m : c.getMethods()) {
             if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;

@@ -18,6 +18,8 @@ public final class Model {
         public List<Colony> colonies;
         public List<Recipe> recipes;
         public List<Player> players;
+        /** who of the players on the server needs the night; null in the answer of an older server */
+        public List<String> awake;
         public Map<String, String> icons;
         /** key of a thing → place chosen by the admin */
         public Map<String, String> places;
@@ -30,7 +32,7 @@ public final class Model {
     }
 
     /** all: an admin who sees every colony's builds; null for the others */
-    public static class Me { public String id, name; public boolean admin; public Boolean all; }
+    public static class Me { public String id, name; public boolean admin; public Boolean all; /** needs the night: everyone has to sleep to skip it */ public boolean night; }
 
     public static class Player { public String id, name, mc; public boolean admin; }
 

@@ -11,6 +11,8 @@ import com.minecolonies.api.tileentities.AbstractTileEntityRack;
 import com.minecolonies.core.colony.buildings.AbstractBuildingStructureBuilder;
 import com.minecolonies.core.colony.buildings.modules.BuildingResourcesModule;
 import com.minecolonies.core.colony.buildings.utils.BuildingBuilderResource;
+import com.minecolonies.core.colony.buildings.workerbuildings.BuildingMiner;
+import com.minecolonies.core.colony.workorders.WorkOrderMiner;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -86,19 +88,23 @@ final class MineColonies {
 
     private void builders(IColony c, Data.Colony ours) {
         Set<String> orders = new HashSet<>();
-        for (IServerWorkOrder o : c.getWorkManager().getWorkOrders().values()) orders.add(Follow.order(o.getID(), at(o.getLocation())));
+        for (IServerWorkOrder o : c.getWorkManager().getWorkOrders().values()) if (!(o instanceof WorkOrderMiner)) orders.add(Follow.order(o.getID(), at(o.getLocation())));
         Map<String, Integer> levels = new HashMap<>();
         List<Follow.Hut> huts = new ArrayList<>();
+        Set<String> mines = new HashSet<>();
         List<ItemStack> wanted = new ArrayList<>();
         for (IBuilding b : c.getServerBuildingManager().getBuildings().values()) {
             levels.put(at(b.getPosition()), b.getBuildingLevel());
+            // to MineColonies a miner is a builder too, but a shaft is the miner's own business, not a build
+            if (b instanceof BuildingMiner) { mines.add(at(b.getPosition())); continue; }
             // in a chunk that is not loaded the builder's things cannot be counted: its build waits as it is
             if (!(b instanceof AbstractBuildingStructureBuilder s) || !c.getWorld().isLoaded(b.getPosition())) continue;
             IBuilderWorkOrder o = s.getWorkOrder();
             BuildingResourcesModule m = b.getModule(BuildingResourcesModule.class);
-            if (o != null && m != null) huts.add(hut(b, o, m, wanted));
+            if (o != null && m != null && !(o instanceof WorkOrderMiner)) huts.add(hut(b, o, m, wanted));
         }
         huts.sort(Comparator.comparing(Follow.Hut::hut));
+        follow.forget(key(c), mines);
         follow.follow(ours, new Follow.Report(key(c), orders, huts, levels), h -> {
             List<Object> what = new ArrayList<>(List.of(core.d.recipes));
             for (Follow.Hut x : h) for (Follow.Thing t : x.items()) what.add(t.item());
