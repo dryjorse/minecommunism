@@ -6,4 +6,5 @@ import java.util.List;
 public interface IColonyManager {
     static IColonyManager getInstance() { throw new AssertionError(); }
     List<IColony> getAllColonies();
+    com.minecolonies.api.crafting.IRecipeManager getRecipeManager();
 }

@@ -52,7 +52,7 @@ public final class Host {
     private final Set<UUID> watching = new HashSet<>();
     private long told;
     private int ticks;
-    private boolean broken, warned;
+    private boolean broken, warned, racksBroken;
 
     private Host(MinecraftServer server) throws IOException {
         this.server = server;
@@ -79,6 +79,7 @@ public final class Host {
     private void tick() {
         ticks++;
         if (ticks % 40 == 0 && colonies != null && !broken) look(ticks % 80 == 0, ticks % 400 == 0);
+        if (ticks % 40 == 20 && colonies != null && !racksBroken) racks();
         if (ticks % SAVE_TICKS == 0) save();
         if (ticks % 4 == 0 && told != core.d.v) {
             told = core.d.v;
@@ -93,6 +94,11 @@ public final class Host {
             if (!warned) MineCommunism.LOG.error("Cannot read colonies from MineColonies", e);
             warned = true;
         }
+    }
+
+    private void racks() {
+        try { RackRecipes.clean(); }
+        catch (RuntimeException | LinkageError e) { racksBroken = true; MineCommunism.LOG.error("Cannot mend the recipes of racks in MineColonies", e); }
     }
 
     // ---------- requests
