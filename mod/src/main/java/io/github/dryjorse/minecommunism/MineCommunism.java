@@ -50,6 +50,9 @@ public class MineCommunism {
             FMLJavaModLoadingContext.get().getModEventBus().addListener((RegisterKeyMappingsEvent e) -> e.register(OPEN));
             Net.onAnswer = Api::answered;
             Net.onChanged = v -> Store.get().changed(v);
+            Net.onCapes = Cape::fetch;
+            FMLJavaModLoadingContext.get().getModEventBus().addListener(Cape::layers);
+            MinecraftForge.EVENT_BUS.addListener(Cape::before);
             MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) -> Store.get().joined());
             MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> Store.get().left());
             MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent e) -> {

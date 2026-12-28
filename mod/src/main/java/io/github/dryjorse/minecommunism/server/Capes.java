@@ -1,0 +1,88 @@
+package io.github.dryjorse.minecommunism.server;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.github.dryjorse.minecommunism.server.Data.Colony;
+import io.github.dryjorse.minecommunism.server.Data.User;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraftforge.fml.ModList;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Whose flag a player wears on the back. The flag is the one drawn in the town hall of MineColonies. */
+final class Capes {
+    private static final int MAX_LAYERS = 16;
+    private static final boolean BACKPACKS = ModList.get().isLoaded("travelersbackpack");
+
+    private final Core core;
+    /** key of a colony of the game → its flag, [[pattern, colour], …] from the bottom up */
+    private final Map<String, JsonArray> flags = new HashMap<>();
+
+    Capes(Core core) { this.core = core; }
+
+    void flag(String key, ListTag layers) {
+        JsonArray a = new JsonArray();
+        for (int i = 0; i < Math.min(MAX_LAYERS, layers.size()); i++) {
+            CompoundTag t = layers.getCompound(i);
+            JsonArray one = new JsonArray();
+            one.add(t.getString("Pattern")); one.add(t.getInt("Color"));
+            a.add(one);
+        }
+        flags.put(key, a);
+    }
+
+    /** The colonies of the game this player belongs to, their own first. */
+    List<Colony> choice(User u) {
+        List<Colony> out = new ArrayList<>();
+        for (Colony c : core.d.colonies) if (c.link != null && flags.containsKey(c.link.key) && c.members.contains(u.id)) {
+            if (c.owner.equals(u.id)) out.add(0, c); else out.add(c);
+        }
+        return out;
+    }
+
+    /** The colony whose cape the player wears, or null. */
+    Colony worn(User u) {
+        if (u == null || Boolean.TRUE.equals(u.noCape)) return null;
+        List<Colony> all = choice(u);
+        return all.stream().filter(c -> c.id.equals(u.cape)).findFirst().orElse(all.isEmpty() ? null : all.get(0));
+    }
+
+    /** id: a colony of the player; empty: take the cape off. */
+    void choose(User u, String id) {
+        if (id.isEmpty()) { u.noCape = true; return; }
+        if (choice(u).stream().noneMatch(c -> c.id.equals(id))) throw new Core.Refuse(400, "Вы не состоите в этой колонии");
+        u.noCape = null; u.cape = id;
+    }
+
+    /** For the player's own window. */
+    void tell(User u, JsonObject me) {
+        JsonArray all = new JsonArray();
+        for (Colony c : choice(u)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("id", c.id); o.addProperty("name", c.name);
+            all.add(o);
+        }
+        me.add("capes", all);
+        Colony c = worn(u);
+        me.addProperty("cape", c == null ? "" : c.id);
+        if (BACKPACKS) me.addProperty("pack", Boolean.TRUE.equals(u.pack));
+    }
+
+    /** Those of the players who would rather show their backpack than the cape over it. */
+    JsonArray packs(Map<String, String> players) {
+        JsonArray a = new JsonArray();
+        players.forEach((id, nick) -> { User u = core.byNick(nick); if (u != null && Boolean.TRUE.equals(u.pack)) a.add(id); });
+        return a;
+    }
+
+    /** players: id in the game → nick. The answer: id → flag, only for those who wear one. */
+    JsonObject all(Map<String, String> players) {
+        JsonObject o = new JsonObject();
+        players.forEach((id, nick) -> { Colony c = worn(core.byNick(nick)); if (c != null) o.add(id, flags.get(c.link.key)); });
+        return o;
+    }
+}

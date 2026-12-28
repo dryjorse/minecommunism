@@ -13,6 +13,8 @@ final class Data {
     List<Build> builds = new ArrayList<>();
     List<Share> items = new ArrayList<>();
     List<Colony> colonies = new ArrayList<>();
+    /** the admin turned off keeping colonies loaded */
+    Boolean noChunks;
     /** null: start with the recipes that come with the mod */
     List<Recipe> recipes;
     /** keys of recipes from the game the admin deleted: they do not come back */
@@ -27,7 +29,8 @@ final class Data {
 
     /** mc: the nick in the game when it differs from the name (accounts brought from the site). admin: an operator, as of the last visit.
      *  all: the admin wants to see every colony's builds, not only what a player would. */
-    static final class User { String id, name, mc; boolean admin; Boolean all; /** needs the night: while they are here, everyone has to sleep to skip it */ Boolean night; double created; }
+    static final class User { String id, name, mc; boolean admin; Boolean all; /** needs the night: while they are here, everyone has to sleep to skip it */ Boolean night;
+        /** took the cape off */ Boolean noCape; /** shows the backpack instead of the cape while wearing both */ Boolean pack; /** id of the colony whose cape was chosen; matters only to those in several */ String cape; double created; }
 
     static final class Amount {
         String name; int qty;

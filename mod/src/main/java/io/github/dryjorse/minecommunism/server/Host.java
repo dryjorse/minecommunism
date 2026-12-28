@@ -5,12 +5,15 @@ import com.google.gson.JsonPrimitive;
 import io.github.dryjorse.minecommunism.MineCommunism;
 import io.github.dryjorse.minecommunism.Net;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.LevelEvent;
@@ -26,6 +29,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /** The checklist of the running server: its data, its clock and the players' requests. Everything runs on the server's thread. */
@@ -38,10 +42,14 @@ public final class Host {
         });
         MinecraftForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> { if (on != null) on.save(); });
         MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> { Host h = on; on = null; if (h != null) { h.save(); h.vault.close(); } });
+        MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> e.getDispatcher().register(Commands.literal("colonychunks").requires(s -> s.hasPermission(2))
+                .executes(x -> chunks(x.getSource(), null))
+                .then(Commands.literal("on").executes(x -> chunks(x.getSource(), true)))
+                .then(Commands.literal("off").executes(x -> chunks(x.getSource(), false)))));
         MinecraftForge.EVENT_BUS.addListener((LevelEvent.Save e) -> { if (on != null) on.save(); });
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> { if (on != null && e.phase == TickEvent.Phase.END) on.tick(); });
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> { if (on != null && e.getEntity() instanceof ServerPlayer p) on.user(p); });
-        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> { if (on != null) on.watching.remove(e.getEntity().getUUID()); });
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> { if (on != null) { on.watching.remove(e.getEntity().getUUID()); on.dressed.remove(e.getEntity().getUUID()); } });
     }
 
     private static final int SAVE_TICKS = 200, CALM_MS = 15_000;
@@ -52,8 +60,15 @@ public final class Host {
     private final Titles titles;
     private final Routes routes;
     private final MineColonies colonies;
+    /** null: no MineColonies, or a version that cannot be read */
+    private Chunks chunks;
     /** players with the window open */
     private final Set<UUID> watching = new HashSet<>();
+    /** players whose game draws capes */
+    private final Set<UUID> dressed = new HashSet<>();
+    private final Capes capes;
+    private JsonObject cloaks = new JsonObject();
+    { cloaks.add("capes", new JsonObject()); }
     private long told;
     private int ticks;
     private boolean broken, warned, racksBroken;
@@ -64,10 +79,12 @@ public final class Host {
         core = new Core(vault.load());
         titles = new Titles(core);
         titles.bring(vault.names());
-        routes = new Routes(core);
+        capes = new Capes(core);
+        routes = new Routes(core, capes);
         GameRecipes recipes = new GameRecipes(core, titles);
         core.layouts = r -> recipes.layout(r, server.overworld());
-        colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, new Follow(core, CALM_MS), titles, recipes) : null;
+        colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, capes, new Follow(core, CALM_MS), titles, recipes) : null;
+        chunks = colonies == null ? null : new Chunks(server);
         if (!titles.ready()) MineCommunism.LOG.info("The checklist waits for Russian names: they come from the game of the first operator with the mod who joins");
     }
 
@@ -84,13 +101,26 @@ public final class Host {
         ticks++;
         if (ticks % 40 == 0 && colonies != null && !broken) look(ticks % 80 == 0, ticks % 400 == 0);
         if (ticks % 40 == 20 && colonies != null && !racksBroken) racks();
+        if (chunks != null) hold();
         if (ticks % 10 == 5) nights();
+        if (ticks % 10 == 7) capes();
         if (ticks % SAVE_TICKS == 0) save();
         if (ticks % 4 == 0 && told != core.d.v) {
             told = core.d.v;
             for (UUID id : watching) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.changed(p, told); }
         }
     }
+    /** Tells the players when somebody's cape has changed: put on, taken off, another flag, joined or left a colony or the server. */
+    private void capes() {
+        Map<String, String> here = new TreeMap<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) here.put(p.getUUID().toString(), p.getGameProfile().getName());
+        JsonObject now = new JsonObject();
+        now.add("capes", capes.all(here)); now.add("packs", capes.packs(here));
+        if (now.equals(cloaks)) return;
+        cloaks = now;
+        for (UUID id : dressed) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.capes(p); }
+    }
+
     /** One sleeper is enough to skip the night, unless somebody here needs it: then everyone has to sleep. */
     private void nights() {
         List<String> awake = server.getPlayerList().getPlayers().stream().map(p -> core.byNick(p.getGameProfile().getName()))
@@ -114,6 +144,23 @@ public final class Host {
             if (!warned) MineCommunism.LOG.error("Cannot read colonies from MineColonies", e);
             warned = true;
         }
+    }
+
+    /** Colonies whose owner or officer is here go on working without anyone near. */
+    private void hold() {
+        try { chunks.tick(!Boolean.TRUE.equals(core.d.noChunks)); }
+        catch (RuntimeException | LinkageError e) {
+            MineCommunism.LOG.error("Cannot keep colonies loaded", e);
+            chunks.release();
+            chunks = null;
+        }
+    }
+    private static int chunks(CommandSourceStack s, Boolean yes) {
+        if (on == null || on.chunks == null) { s.sendFailure(Component.literal("Прогрузка колоний не работает: нет MineColonies или его версия не подошла")); return 0; }
+        if (yes != null) { on.core.d.noChunks = yes ? null : true; on.core.save(); }
+        s.sendSuccess(() -> Component.literal(Boolean.TRUE.equals(on.core.d.noChunks) ? "Прогрузка колоний выключена" : "Прогрузка колоний включена"), yes != null);
+        for (String l : on.chunks.report()) s.sendSuccess(() -> Component.literal(l), false);
+        return 1;
     }
 
     private void racks() {
@@ -154,6 +201,7 @@ public final class Host {
             return o;
         }
         switch (method + " " + path) {
+            case "GET /api/capes" -> { dressed.add(p.getUUID()); return cloaks; }
             case "GET /api/hello" -> { o.addProperty("names", u.admin && titles.wanting()); return o; }
             case "POST /api/names" -> {
                 admin(u);

@@ -57,9 +57,9 @@ public final class Store {
 
     // ---------- the player comes and goes
 
-    void joined() { left(); hello(); }
+    void joined() { left(); hello(); Cape.fetch(); }
     void left() {
-        visit++; Api.forget();
+        visit++; Api.forget(); Cape.forget();
         server = null; view = null; drafts.clear(); icons.clear(); phase = Phase.CONNECTING; message = ""; busy = watching = false;
     }
     /** The first operator with the mod gives the server the Russian names it lacks. */

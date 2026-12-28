@@ -28,7 +28,8 @@ final class Routes {
     private static final int MAX_LIST = 200, MAX_OWN = 30;
 
     private final Core core;
-    Routes(Core core) { this.core = core; }
+    private final Capes capes;
+    Routes(Core core, Capes capes) { this.core = core; this.capes = capes; }
 
     // ---------- reading a request
 
@@ -84,6 +85,7 @@ final class Routes {
         me.addProperty("id", u.id); me.addProperty("name", u.name); me.addProperty("admin", u.admin);
         if (u.admin) me.addProperty("all", core.seesAll(u));
         me.addProperty("night", Boolean.TRUE.equals(u.night));
+        capes.tell(u, me);
         s.add("me", me);
         s.add("awake", Core.GSON.toJsonTree(core.awake));
         JsonArray builds = new JsonArray();
@@ -202,6 +204,8 @@ final class Routes {
             case "me" -> {
                 if (!m.equals("PATCH")) throw unknown();
                 if (b.has("night")) { u.night = yes(b, "night") ? true : null; return; }
+                if (b.has("pack")) { u.pack = yes(b, "pack") ? true : null; return; }
+                if (b.has("cape")) { capes.choose(u, raw(b, "cape")); return; }
                 if (!u.admin) throw new Refuse(403, "Это может только админ");
                 u.all = yes(b, "all") ? true : null;
             }

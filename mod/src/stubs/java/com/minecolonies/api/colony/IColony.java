@@ -1,5 +1,6 @@
 package com.minecolonies.api.colony;
 
+import com.minecolonies.api.colony.managers.interfaces.ICitizenManager;
 import com.minecolonies.api.colony.managers.interfaces.IRegisteredStructureManager;
 import com.minecolonies.api.colony.permissions.IPermissions;
 import com.minecolonies.api.colony.workorders.IWorkManager;
@@ -9,9 +10,14 @@ import net.minecraft.world.level.Level;
 public interface IColony {
     int getID();
     String getName();
+    net.minecraft.core.BlockPos getCenter();
     ResourceKey<Level> getDimension();
     Level getWorld();
     IPermissions getPermissions();
     IWorkManager getWorkManager();
     IRegisteredStructureManager getServerBuildingManager();
+    ICitizenManager getCitizenManager();
+    net.minecraft.nbt.ListTag getColonyFlag();
+    ColonyState getState();
+    int getLoadedChunkCount();
 }

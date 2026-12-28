@@ -97,6 +97,10 @@ public final class Stage {
                 level.setBlockAndUpdate(storePos, block.defaultBlockState());
                 call(block, "onBlockPlacedByBuildTool", level, storePos, level.getBlockState(storePos), player, new net.minecraft.world.item.ItemStack(block), false, "Medieval Oak", "craftsmanship/storage/warehouse1.blueprint");
             }
+            case "flag" -> call(founded, "setColonyFlag", ((net.minecraft.nbt.CompoundTag) net.minecraft.nbt.TagParser.parseTag("{F:" + String.join(" ", a) + "}")).getList("F", 10));
+            case "kick" -> { Object p = call(founded, "getPermissions"); call(p, "removePlayer", java.util.UUID.nameUUIDFromBytes(a[0].getBytes())); }
+            case "pack" -> Class.forName("com.tiviacz.travelersbackpack.capability.CapabilityUtils").getMethod("equipBackpack", net.minecraft.world.entity.player.Player.class, net.minecraft.world.item.ItemStack.class)
+                    .invoke(null, player, new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation("travelersbackpack", "standard"))));
             case "lan" -> { level.getServer().publishServer(GameType.CREATIVE, false, 25598); level.getServer().setUsesAuthentication(false); }
             case "gone" -> { Object m = call(Class.forName("com.minecolonies.api.colony.IColonyManager"), "getInstance"); call(m, "deleteColonyByDimension", call(founded, "getID"), false, level.dimension()); }
             default -> {

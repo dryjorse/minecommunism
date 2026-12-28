@@ -48,11 +48,13 @@ public final class Net {
         void write(FriendlyByteBuf b) { b.writeBoolean(last); b.writeByteArray(data); }
     }
     private record Changed(long v) {}
+    private record Capes() {}
     private record Watch(boolean on) {}
 
     /** Set by the game's client; the server never needs them. */
     static Consumer<JsonObject> onAnswer = o -> {};
     static LongConsumer onChanged = v -> {};
+    static Runnable onCapes = () -> {};
 
     /** What has come so far of a message. */
     private static final class Inbox {
@@ -88,6 +90,10 @@ public final class Net {
             c.get().enqueueWork(() -> { if (who != null) Host.watch(who, m.on); });
             c.get().setPacketHandled(true);
         }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(3, Capes.class, (m, b) -> {}, b -> new Capes(), (m, c) -> {
+            c.get().enqueueWork(() -> onCapes.run());
+            c.get().setPacketHandled(true);
+        }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
     // ---------- on the server
@@ -113,6 +119,9 @@ public final class Net {
         send(out, piece -> CHANNEL.send(PacketDistributor.PLAYER.with(() -> who), piece));
     }
     public static void changed(ServerPlayer p, long v) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Changed(v)); }
+
+    /** Only to those who have asked for capes: an older game does not know this message. */
+    public static void capes(ServerPlayer p) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Capes()); }
 
     // ---------- in the game
 

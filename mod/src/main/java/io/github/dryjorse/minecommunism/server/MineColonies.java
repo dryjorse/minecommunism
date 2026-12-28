@@ -52,8 +52,9 @@ final class MineColonies {
     /** what was in each place of a warehouse when it was last loaded */
     private final Map<String, Map<BlockPos, Map<String, Integer>>> stores = new HashMap<>();
 
-    MineColonies(Core core, Follow follow, Titles titles, GameRecipes recipes) { this.core = core; this.follow = follow; this.titles = titles; this.recipes = recipes; }
+    MineColonies(Core core, Capes capes, Follow follow, Titles titles, GameRecipes recipes) { this.core = core; this.capes = capes; this.follow = follow; this.titles = titles; this.recipes = recipes; }
 
+    private final Capes capes;
     private static String key(IColony c) { return c.getDimension().location() + "|" + c.getID(); }
     private static String at(BlockPos p) { return p.getX() + "," + p.getY() + "," + p.getZ(); }
 
@@ -83,6 +84,7 @@ final class MineColonies {
         }
         if (members.isEmpty()) return null; // abandoned
         for (String n : members) core.meet(n);
+        capes.flag(key(c), c.getColonyFlag());
         return core.report(key(c), c.getName(), owner == null ? "" : owner, List.copyOf(members));
     }
 

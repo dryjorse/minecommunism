@@ -26,7 +26,7 @@ public final class Miners {
         Titles titles = new Titles(core);
         titles.bring(Map.of("block.minecraft.stone", "Камень"));
         Follow follow = new Follow(core, 0);
-        MineColonies colonies = new MineColonies(core, follow, titles, new GameRecipes(core, titles));
+        MineColonies colonies = new MineColonies(core, new Capes(core), follow, titles, new GameRecipes(core, titles));
         colonies.look(false, false); // the colonies get their places in the checklist
 
         int miners = 0, builders = 0;

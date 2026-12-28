@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "package": "io.github.dryjorse.minecommunism.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": ["ArmsMixin"],
+  "injectors": { "defaultRequire": 0 },
+  "minVersion": "0.8"
+}

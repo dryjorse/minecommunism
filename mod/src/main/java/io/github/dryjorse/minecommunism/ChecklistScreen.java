@@ -103,7 +103,7 @@ public class ChecklistScreen extends CraftScreen {
         int lh = 14, tabsY = y0 + 25;
         headH = 25 + lh + 8;
         rect(x0, y0, w, headH, grass);
-        big("ЧЕК-ЛИСТ ПОСТРОЕК", x0 + 8, y0 + 8, 1.4f, WHITE, true);
+        big(w < 400 ? "ЧЕК-ЛИСТ" : "ЧЕК-ЛИСТ ПОСТРОЕК", x0 + 8, y0 + 8, 1.4f, WHITE, true);
         int x = x0 + w - 6;
         x -= 16;
         String close = "×";
@@ -114,13 +114,15 @@ public class ChecklistScreen extends CraftScreen {
         tip(x, y0 + 5, 16, BTN_H, dark ? "Светлое окно" : "Тёмное окно");
         if (s != null && s.me.all != null) { // the admin: as a player, or everything
             boolean all = s.me.all;
-            int aw = buttonWidth("Все постройки");
+            String label = w < 400 ? "Все" : "Все постройки";
+            int aw = buttonWidth(label);
             x -= aw + 3;
-            button("Все постройки", x, y0 + 5, all ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("all", !all),
+            button(label, x, y0 + 5, all ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("all", !all),
                     r -> all ? "Видны только ваши колонии, личные постройки и те, куда вас пригласили" : "Режим админа: видны постройки всех колоний", null));
             if (all) box(x + aw / 2 - 8, y0 + 5 + BTN_H, 16, 2, GOLD, GOLD);
             tip(x, y0 + 5, aw, BTN_H, all ? "Включено: видны все колонии. Нажмите, чтобы скрыть чужие" : "Выключено: чужие постройки скрыты. Нажмите, чтобы видеть все");
         }
+        if (s != null && s.me.capes != null && !s.me.capes.isEmpty()) cape(x);
         int tx = x0 + 8;
         for (Tab t : Tab.values()) {
             int tw = width(t.label) + 16;
@@ -149,6 +151,29 @@ public class ChecklistScreen extends CraftScreen {
             rect(x0 + i, dy + 4, cw, 4, i / 4 % 2 == 0 ? DIRT3 : DIRT);
             if (i / 4 % 5 != 3) rect(x0 + i, dy, cw, 3, i / 4 % 5 == 4 ? grass2 : grass);
         }
+    }
+
+    /** Every press goes on to the next: the cape of each of the player's colonies, then none. */
+    private void cape(int right) {
+        List<Model.Colony> all = s.me.capes;
+        int now = -1;
+        for (int i = 0; i < all.size(); i++) if (all.get(i).id.equals(s.me.cape)) now = i;
+        Model.Colony next = now + 1 < all.size() ? all.get(now + 1) : null;
+        boolean on = now >= 0;
+        String label = on ? "Плащ ✔" : "Плащ";
+        int bw = buttonWidth(label), x = right - bw - 3;
+        if (on && s.me.pack != null) {
+            boolean pack = s.me.pack;
+            String what = pack ? "Рюкзак ✔" : "Рюкзак";
+            int pw = buttonWidth(what), px = x - pw - 3;
+            button(what, px, y0 + 5, pack ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("pack", !pack),
+                    r -> pack ? "Плащ виден всегда, рюкзак под ним скрыт" : "Когда надет рюкзак, виден он, а не плащ", null));
+            tip(px, y0 + 5, pw, BTN_H, pack ? "Когда надет рюкзак, виден он, а плащ скрыт. Нажмите, чтобы плащ был виден всегда" : "Плащ виден всегда, рюкзак под ним скрыт. Нажмите, чтобы показывать рюкзак вместо плаща");
+        }
+        button(label, x, y0 + 5, on ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("cape", next == null ? "" : next.id),
+                r -> next == null ? "Плащ снят" : "На вас плащ колонии «" + next.name + "»", null));
+        tip(x, y0 + 5, bw, BTN_H, (on ? "На вас плащ колонии «" + all.get(now).name + "», его видят все. " : "Плащ снят. ")
+                + (next == null ? "Нажмите, чтобы снять" : "Нажмите, чтобы надеть плащ колонии «" + next.name + "»"));
     }
 
     // ---------- before the first answer
