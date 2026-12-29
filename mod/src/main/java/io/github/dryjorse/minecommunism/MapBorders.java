@@ -88,14 +88,18 @@ public final class MapBorders {
         int x = land.stream().mapToInt(c -> c.x).min().orElse(0), z = land.stream().mapToInt(c -> c.z).min().orElse(0);
         return new Box(x, z, land.stream().mapToInt(c -> c.x).max().orElse(0) - x + 1, land.stream().mapToInt(c -> c.z).max().orElse(0) - z + 1);
     }
-    /** The whole flag stretched over the land, a dot for a block, and nothing where the land is not the colony's. */
-    static NativeImage spread(Land l, Box b) {
-        int w = b.w * 16, h = b.h * 16;
-        NativeImage img = new NativeImage(w, h, true);
-        for (ChunkPos c : l.chunks) for (int i = 0; i < 256; i++) {
-            int x = (c.x - b.x) * 16 + i % 16, y = (c.z - b.z) * 16 + i / 16;
-            img.setPixelRGBA(x, y, solid(dot(l.flag, x * Flag.W / w, y * Flag.H / h)));
-        }
+    static MapArt.Picture cloth(Land l, Box b) {
+        boolean[][] land = new boolean[b.h][b.w];
+        for (ChunkPos c : l.chunks) land[c.z - b.z][c.x - b.x] = true;
+        int[] dots = new int[Flag.W * Flag.H];
+        for (int i = 0; i < dots.length; i++) dots[i] = dot(l.flag, i % Flag.W, i / Flag.W);
+        return MapArt.paint(land, dots, Flag.W, Flag.H, l.colour);
+    }
+    /** For the map: the trim is solid, the cloth lets the ground through as much as asked. */
+    static NativeImage image(MapArt.Picture p, float opacity) {
+        NativeImage img = new NativeImage(p.w(), p.h(), true);
+        int alpha = Math.round(opacity * 255) << 24;
+        for (int i = 0; i < p.dots().length; i++) if (p.dots()[i] != 0) img.setPixelRGBA(i % p.w(), i / p.w(), solid(p.dots()[i]) & 0xFFFFFF | (p.trim()[i] ? 0xFF000000 : alpha));
         return img;
     }
 }

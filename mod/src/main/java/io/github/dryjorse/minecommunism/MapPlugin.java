@@ -1,5 +1,6 @@
 package io.github.dryjorse.minecommunism;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import journeymap.api.v2.client.IClientAPI;
 import journeymap.api.v2.client.IClientPlugin;
 import journeymap.api.v2.client.display.DisplayType;
@@ -48,29 +49,34 @@ public final class MapPlugin implements IClientPlugin {
     }
 
     private void draw(MapBorders.Land l) throws Exception {
-        boolean whole = MineCommunism.MAP_FLAGS.get();
+        if (MineCommunism.MAP_FLAGS.get()) { spread(l); return; }
         ShapeProperties shape = new ShapeProperties().setStrokeColor(l.colour()).setStrokeOpacity(1).setStrokeWidth(3).setStrokePosition(ShapeProperties.StrokePosition.INSIDE)
-                .setFillColor(l.colour()).setFillOpacity(whole ? 0 : 0.12f);
+                .setFillColor(l.colour()).setFillOpacity(0.12f);
         for (MapPolygonWithHoles p : PolygonHelper.createChunksPolygon(l.chunks(), l.mid().getY())) {
             PolygonOverlay o = new PolygonOverlay(MineCommunism.ID, world, shape, p);
             o.setOverlayGroupName(GROUP);
             map.show(o);
         }
-        if (whole) {
-            spread(l, Context.UI.Fullscreen, 0.85f);
-            spread(l, Context.UI.Minimap, 0.4f); // one has to find the way at home
-            return;
-        }
         flag(l, Context.UI.Fullscreen, 1);
         flag(l, Context.UI.Minimap, 0.5f);
     }
-    /** The flag all over the land, like countries on a map of the world. */
-    private void spread(MapBorders.Land l, Context.UI where, float opacity) throws Exception {
+    /** The flag all over the land, like countries on a map of the world, and the name above it, not to cover the drawing. */
+    private void spread(MapBorders.Land l) throws Exception {
         MapBorders.Box b = MapBorders.box(l.chunks());
+        MapArt.Picture cloth = MapBorders.cloth(l, b);
         int y = l.mid().getY();
-        ImageOverlay o = new ImageOverlay(MineCommunism.ID, new BlockPos(b.x() * 16, y, b.z() * 16), new BlockPos((b.x() + b.w()) * 16, y, (b.z() + b.h()) * 16),
-                new MapImage(MapBorders.spread(l, b)).setOpacity(opacity).setBlur(false));
-        o.setDimension(world).setOverlayGroupName(GROUP).setLabel(l.name()).setDisplayOrder(-1000).setActiveUIs(where).setTextProperties(name());
+        BlockPos from = new BlockPos(b.x() * 16, y, b.z() * 16), to = from.offset(b.w() * 16, 0, b.h() * 16);
+        spread(from, to, MapBorders.image(cloth, 0.9f), Context.UI.Fullscreen);
+        spread(from, to, MapBorders.image(cloth, 0.4f), Context.UI.Minimap); // one has to find the way at home
+        int[] top = l.chunks().stream().filter(c -> c.z == b.z()).mapToInt(c -> c.x).sorted().toArray();
+        MarkerOverlay o = new MarkerOverlay(MineCommunism.ID, new BlockPos((top[0] + top[top.length - 1] + 1) * 8, y, b.z() * 16),
+                new MapImage(new NativeImage(1, 1, true)).setDisplayWidth(1).setDisplayHeight(1).centerAnchors());
+        o.setDimension(world).setOverlayGroupName(GROUP).setLabel(l.name()).setDisplayOrder(1000).setTextProperties(name().setOffsetY(4));
+        map.show(o);
+    }
+    private void spread(BlockPos from, BlockPos to, NativeImage picture, Context.UI where) throws Exception {
+        ImageOverlay o = new ImageOverlay(MineCommunism.ID, from, to, new MapImage(picture).setBlur(true));
+        o.setDimension(world).setOverlayGroupName(GROUP).setDisplayOrder(-1000).setActiveUIs(where);
         map.show(o);
     }
     private static TextProperties name() { return new TextProperties().setColor(0xFFFFFF).setBackgroundColor(0).setBackgroundOpacity(0.6f).setFontShadow(true); }

@@ -263,7 +263,7 @@ public class ChecklistScreen extends FlagScreen {
                 f.place(buttonWidth(n));
                 button(n, f.x, f.y, v == whole ? Look.GO : Look.PLAIN, v != whole, () -> { MineCommunism.MAP_FLAGS.set(v); MapBorders.onChange.run(); });
             }
-            return wrap(whole ? "Вся земля колонии закрашена её флагом. На мини-карте он прозрачнее, чтобы было видно местность." : "Небольшой флаг стоит у ратуши, а земля только обведена и слегка закрашена.", x + 10, f.y + BTN_H + 6, cw - 20, mut) - 2;
+            return wrap(whole ? "Флаг виден целиком, а его фон продолжается до границы колонии. На мини-карте он прозрачнее, чтобы было видно местность." : "Небольшой флаг стоит у ратуши, а земля только обведена и слегка закрашена.", x + 10, f.y + BTN_H + 6, cw - 20, mut) - 2;
         }) + 8;
     }
 
