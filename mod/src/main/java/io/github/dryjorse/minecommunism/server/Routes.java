@@ -205,6 +205,7 @@ final class Routes {
                 if (!m.equals("PATCH")) throw unknown();
                 if (b.has("night")) { u.night = yes(b, "night") ? true : null; return; }
                 if (b.has("pack")) { u.pack = yes(b, "pack") ? true : null; return; }
+                if (b.has("hood")) { capes.hood(u, yes(b, "hood")); return; }
                 if (b.has("cape")) { capes.choose(u, raw(b, "cape")); return; }
                 if (!u.admin) throw new Refuse(403, "Это может только админ");
                 u.all = yes(b, "all") ? true : null;

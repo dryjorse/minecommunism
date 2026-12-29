@@ -53,10 +53,16 @@ final class Capes {
 
     /** id: a colony of the player; empty: take the cape off. */
     void choose(User u, String id) {
-        if (id.isEmpty()) { u.noCape = true; return; }
+        if (id.isEmpty()) { u.noCape = true; u.hood = null; return; }
         if (choice(u).stream().noneMatch(c -> c.id.equals(id))) throw new Core.Refuse(400, "Вы не состоите в этой колонии");
         u.noCape = null; u.cape = id;
     }
+
+    void hood(User u, boolean on) {
+        if (on && worn(u) == null) throw new Core.Refuse(400, choice(u).isEmpty() ? "Капюшон есть только у плаща колонии, а вы пока не в колонии" : "Сначала наденьте плащ");
+        u.hood = on ? true : null;
+    }
+    boolean hooded(User u) { return u != null && Boolean.TRUE.equals(u.hood) && worn(u) != null; }
 
     /** For the player's own window. */
     void tell(User u, JsonObject me) {
@@ -69,6 +75,7 @@ final class Capes {
         me.add("capes", all);
         Colony c = worn(u);
         me.addProperty("cape", c == null ? "" : c.id);
+        me.addProperty("hood", hooded(u));
         if (BACKPACKS) me.addProperty("pack", Boolean.TRUE.equals(u.pack));
     }
 
@@ -76,6 +83,13 @@ final class Capes {
     JsonArray packs(Map<String, String> players) {
         JsonArray a = new JsonArray();
         players.forEach((id, nick) -> { User u = core.byNick(nick); if (u != null && Boolean.TRUE.equals(u.pack)) a.add(id); });
+        return a;
+    }
+
+    /** Those of the players who hide under a hood. */
+    JsonArray hoods(Map<String, String> players) {
+        JsonArray a = new JsonArray();
+        players.forEach((id, nick) -> { if (hooded(core.byNick(nick))) a.add(id); });
         return a;
     }
 

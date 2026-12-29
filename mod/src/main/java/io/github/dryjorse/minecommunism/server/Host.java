@@ -10,6 +10,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ElytraItem;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
@@ -116,6 +118,9 @@ public final class Host {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) here.put(p.getUUID().toString(), p.getGameProfile().getName());
         JsonObject now = new JsonObject();
         now.add("capes", capes.all(here)); now.add("packs", capes.packs(here));
+        // wings take the place of the cloak, and nobody hides without it
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) if (p.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ElytraItem) here.remove(p.getUUID().toString());
+        now.add("hoods", capes.hoods(here));
         if (now.equals(cloaks)) return;
         cloaks = now;
         for (UUID id : dressed) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.capes(p); }
@@ -178,7 +183,7 @@ public final class Host {
     public static boolean trusted(ServerPlayer p) { return on != null && on.user(p).admin; }
 
     public static Answer ask(ServerPlayer p, String method, String path, JsonObject body) {
-        if (on == null) return refuse(503, "Чек-лист на сервере не запустился. Админу стоит посмотреть лог сервера.");
+        if (on == null) return refuse(503, "MineCommunism на сервере не запустился. Админу стоит посмотреть лог сервера.");
         try { return new Answer(200, on.answer(p, on.user(p), method, path, body)); }
         catch (Core.Refuse e) { return refuse(e.code, e.getMessage()); }
         catch (Exception e) {

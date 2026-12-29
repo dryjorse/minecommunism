@@ -40,25 +40,37 @@ public class MineCommunism {
         if (FMLEnvironment.dist == Dist.CLIENT) Client.init();
     }
 
+    /** what the player has to press for the hood; asked only by the window */
+    static String hoodKey() {
+        String id = Client.HOOD.saveString(), letter = id.replace("key.keyboard.", "");
+        // the game itself would name a letter after the layout chosen now, Ш for I
+        return Client.HOOD.isUnbound() ? "не назначена" : letter.length() == 1 ? letter.toUpperCase() : Client.HOOD.getTranslatedKeyMessage().getString();
+    }
+
     /** Kept apart so a dedicated server never loads client classes. */
     private static final class Client {
         private static final KeyMapping OPEN = new KeyMapping("key.minecommunism.open", KeyConflictContext.IN_GAME,
                 InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "key.categories.minecommunism");
 
+        private static final KeyMapping HOOD = new KeyMapping("key.minecommunism.hood", KeyConflictContext.IN_GAME,
+                InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I, "key.categories.minecommunism");
+
         static void init() {
             ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, SPEC);
-            FMLJavaModLoadingContext.get().getModEventBus().addListener((RegisterKeyMappingsEvent e) -> e.register(OPEN));
+            FMLJavaModLoadingContext.get().getModEventBus().addListener((RegisterKeyMappingsEvent e) -> { e.register(OPEN); e.register(HOOD); });
             Net.onAnswer = Api::answered;
             Net.onChanged = v -> Store.get().changed(v);
             Net.onCapes = Cape::fetch;
             FMLJavaModLoadingContext.get().getModEventBus().addListener(Cape::layers);
             MinecraftForge.EVENT_BUS.addListener(Cape::before);
+            MinecraftForge.EVENT_BUS.addListener(Cape::name);
             MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) -> Store.get().joined());
             MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> Store.get().left());
             MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent e) -> {
                 if (e.phase != TickEvent.Phase.END) return;
                 Store.get().tick();
                 while (OPEN.consumeClick()) Minecraft.getInstance().setScreen(new ChecklistScreen(OPEN));
+                while (HOOD.consumeClick()) Cape.hood();
             });
         }
     }

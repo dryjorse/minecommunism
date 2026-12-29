@@ -74,6 +74,7 @@ public final class Shots {
             case "key" -> screen.keyPressed(Integer.parseInt(a), 0, 0);
             case "wheel" -> screen.mouseScrolled(0, 0, -Double.parseDouble(a));
             case "build" -> { var all = Store.get().state().builds; screen.show(a.matches("\\d") ? all.get(Integer.parseInt(a)).id : a, 0); }
+            case "section" -> screen.section(a);
             case "tab" -> screen.tab(a);
             case "on" -> { if (!screen.clickOn(a.replace("last ", ""), a.startsWith("last "))) MineCommunism.LOG.error("[shots] NOT FOUND: {}", a); }
             case "clip" -> mc.keyboardHandler.setClipboard(Files.readString(Path.of(a)));
@@ -124,6 +125,28 @@ public final class Shots {
             case "wear" -> { String[] q = a.split(" "); actors.get(q[0]).setItemSlot(net.minecraft.world.entity.EquipmentSlot.byName(q[1]), new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation(q[2])))); wait = 0; }
             case "inventory" -> mc.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player));
             case "prefer" -> { io.github.dryjorse.minecommunism.Cape.packs = a.equals("pack") ? new java.util.HashSet<>(actors.values().stream().map(x -> x.getUUID()).toList()) : java.util.Set.of(); wait = 0; }
+            case "hood" -> { io.github.dryjorse.minecommunism.Cape.hoods = a.equals("on") ? new java.util.HashSet<>(actors.values().stream().map(x -> x.getUUID()).toList()) : java.util.Set.of(); wait = 0; }
+            case "look" -> { String[] q = a.split(" "); var x = actors.get(q[0]); x.yHeadRot = x.yHeadRotO = x.getYRot() + Float.parseFloat(q[1]); x.setXRot(Float.parseFloat(q[2])); x.xRotO = x.getXRot(); speed.remove(q[0]); wait = 0; }
+            case "radar" -> { // the actor as a player the server tells JourneyMap about: in the list of players and in the map's own
+                var x = actors.get(a);
+                var c = mc.getConnection();
+                for (var fd : c.getClass().getDeclaredFields()) if (java.util.Map.class.isAssignableFrom(fd.getType())) {
+                    fd.setAccessible(true);
+                    @SuppressWarnings("unchecked") var m = (java.util.Map<Object, Object>) fd.get(c);
+                    if (m != null && m.get(mc.player.getUUID()) instanceof net.minecraft.client.multiplayer.PlayerInfo) m.put(x.getUUID(), new net.minecraft.client.multiplayer.PlayerInfo(x.getGameProfile(), false));
+                }
+                Class<?> r = Class.forName("journeymap.common.util.PlayerRadarManager");
+                @SuppressWarnings("unchecked") var known = (java.util.Map<Object, Object>) r.getMethod("getPlayers").invoke(r.getMethod("getInstance").invoke(null));
+                known.put(x.getUUID(), x);
+                wait = 0;
+            }
+            case "hoods" -> MineCommunism.LOG.info("[shots] HOODS {}: {}", a, io.github.dryjorse.minecommunism.Cape.hoods.size());
+            case "mapped" -> { // whom JourneyMap is about to show
+                var l = (List<?>) Class.forName("journeymap.client.model.entity.EntityHelper").getMethod("getPlayersNearby").invoke(null);
+                StringBuilder b = new StringBuilder();
+                for (Object o : l) { Object en = ((java.lang.ref.WeakReference<?>) o.getClass().getField("entityRef").get(o)).get(); b.append(en instanceof net.minecraft.world.entity.player.Player q ? q.getGameProfile().getName() : String.valueOf(en)).append(' '); }
+                MineCommunism.LOG.info("[shots] MAPPED {}: {} of {} [{}]", a, l.size(), mc.level.players().size(), b);
+            }
             case "swing" -> { actors.get(a).swing(net.minecraft.world.InteractionHand.MAIN_HAND); wait = 0; }
             case "ride" -> {
                 var x = actors.get(a); var horse = net.minecraft.world.entity.EntityType.HORSE.create(mc.level);

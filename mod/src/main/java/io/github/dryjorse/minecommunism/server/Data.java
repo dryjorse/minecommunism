@@ -30,7 +30,7 @@ final class Data {
     /** mc: the nick in the game when it differs from the name (accounts brought from the site). admin: an operator, as of the last visit.
      *  all: the admin wants to see every colony's builds, not only what a player would. */
     static final class User { String id, name, mc; boolean admin; Boolean all; /** needs the night: while they are here, everyone has to sleep to skip it */ Boolean night;
-        /** took the cape off */ Boolean noCape; /** shows the backpack instead of the cape while wearing both */ Boolean pack; /** id of the colony whose cape was chosen; matters only to those in several */ String cape; double created; }
+        /** took the cape off */ Boolean noCape; /** shows the backpack instead of the cape while wearing both */ Boolean pack; /** the hood is on: no name over the head, no mark on the map */ Boolean hood; /** id of the colony whose cape was chosen; matters only to those in several */ String cape; double created; }
 
     static final class Amount {
         String name; int qty;

@@ -4,8 +4,13 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.joml.Quaternionf;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,12 +23,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.IntConsumer;
 
-/** «Мои задания» and «Постройки». */
+/** The menu of the colony: the building sites with their resources, the cloak, the sleep. */
 public class ChecklistScreen extends CraftScreen {
     static final int STACK = 64;
+    /** the big sections; the pages of Tab belong to the first */
+    enum Section { BUILD("Стройка", Items.BRICKS), CAPE("Плащ", Items.WHITE_BANNER), SLEEP("Сон", Items.RED_BED);
+        final String label; final ItemStack icon; Section(String l, Item i) { label = l; icon = new ItemStack(i); } }
     enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
 
     // where the player was is remembered between openings
+    private static Section section = Section.BUILD;
     private static Tab tab = Tab.MY;
     private static final Map<String, Boolean> toggled = new HashMap<>();
 
@@ -34,7 +43,7 @@ public class ChecklistScreen extends CraftScreen {
     private Model.State indexed;
 
     public ChecklistScreen(KeyMapping key) {
-        super(Component.literal("Чек-лист построек"));
+        super(Component.literal("Меню колонии"));
         this.key = key;
         theme(MineCommunism.DARK.get());
         store.opened(m -> say(m, true, null));
@@ -49,8 +58,9 @@ public class ChecklistScreen extends CraftScreen {
     @Override public void removed() { blur(); store.closed(); }
 
     /** for automatic screenshots */
-    public void show(String build, double scrollTo) { tab = build == null ? Tab.MY : Tab.BUILDS; buildId = build == null ? "" : build; scroll = scrollTo; }
-    public void tab(String name) { tab = Tab.valueOf(name); buildId = ""; scroll = 0; }
+    public void show(String build, double scrollTo) { section = Section.BUILD; tab = build == null ? Tab.MY : Tab.BUILDS; buildId = build == null ? "" : build; scroll = scrollTo; }
+    public void section(String name) { section = Section.valueOf(name); scroll = 0; }
+    public void tab(String name) { section = Section.BUILD; tab = Tab.valueOf(name); buildId = ""; scroll = 0; }
     public void unfold(String toggleKey) { toggled.put(toggleKey, true); }
 
     // ---------- frame
@@ -68,6 +78,8 @@ public class ChecklistScreen extends CraftScreen {
         scroll = Mth.clamp(scroll, 0, Math.max(0, contentH - (bottom - top)));
         int y = top + 8 - (int) scroll, end;
         if (s == null) end = waiting(x, y, cw);
+        else if (section == Section.CAPE) end = cloak(x, y, cw);
+        else if (section == Section.SLEEP) end = sleep(x, y, cw);
         else if (tab == Tab.MY) end = my(x, y, cw);
         else if (tab == Tab.CRAFTS) end = crafts(x, y, cw);
         else if (tab == Tab.PLAYERS) end = players(x, y, cw);
@@ -89,7 +101,7 @@ public class ChecklistScreen extends CraftScreen {
     }
 
     @Override void toTop() { scroll = 0; }
-    @Override void leaveBuild(String id) { tab = Tab.BUILDS; buildId = id; scroll = 0; }
+    @Override void leaveBuild(String id) { section = Section.BUILD; tab = Tab.BUILDS; buildId = id; scroll = 0; }
 
     private void index() {
         indexed = s;
@@ -100,80 +112,132 @@ public class ChecklistScreen extends CraftScreen {
     }
 
     private void header() {
-        int lh = 14, tabsY = y0 + 25;
-        headH = 25 + lh + 8;
-        rect(x0, y0, w, headH, grass);
-        big(w < 400 ? "ЧЕК-ЛИСТ" : "ЧЕК-ЛИСТ ПОСТРОЕК", x0 + 8, y0 + 8, 1.4f, WHITE, true);
-        int x = x0 + w - 6;
-        x -= 16;
-        String close = "×";
-        button(close, x, y0 + 5, 16, Look.PLAIN, true, this::onClose);
+        int rowY = y0 + 24, rowH = 18, grassH = 24 + rowH;
+        boolean pages = section == Section.BUILD;
+        headH = grassH + 8 + (pages ? 21 : 0);
+        rect(x0, y0, w, grassH, grass);
+        big("МЕНЮ КОЛОНИИ", x0 + 8, y0 + 7, 1.4f, WHITE, true);
+        int x = x0 + w - 22;
+        button("×", x, y0 + 5, 16, Look.PLAIN, true, this::onClose);
         x -= 18;
         boolean dark = MineCommunism.DARK.get();
         button(dark ? "☀" : "☾", x, y0 + 5, 16, Look.PLAIN, true, () -> { MineCommunism.DARK.set(!dark); theme(!dark); });
         tip(x, y0 + 5, 16, BTN_H, dark ? "Светлое окно" : "Тёмное окно");
-        if (s != null && s.me.all != null) { // the admin: as a player, or everything
-            boolean all = s.me.all;
-            String label = w < 400 ? "Все" : "Все постройки";
-            int aw = buttonWidth(label);
-            x -= aw + 3;
-            button(label, x, y0 + 5, all ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("all", !all),
-                    r -> all ? "Видны только ваши колонии, личные постройки и те, куда вас пригласили" : "Режим админа: видны постройки всех колоний", null));
-            if (all) box(x + aw / 2 - 8, y0 + 5 + BTN_H, 16, 2, GOLD, GOLD);
-            tip(x, y0 + 5, aw, BTN_H, all ? "Включено: видны все колонии. Нажмите, чтобы скрыть чужие" : "Выключено: чужие постройки скрыты. Нажмите, чтобы видеть все");
-        }
-        if (s != null && s.me.capes != null && !s.me.capes.isEmpty()) cape(x);
         int tx = x0 + 8;
-        for (Tab t : Tab.values()) {
-            int tw = width(t.label) + 16;
-            boolean active = s != null && t == tab;
-            rect(tx, tabsY, tw, lh, active ? line : 0x66000000);
-            rect(tx + 1, tabsY + 1, tw - 2, lh - 1, active ? bg : over(tx, tabsY, tw, lh) && s != null ? grass : grass2);
-            text(t.label, tx + 8, tabsY + 4, active ? ink : WHITE);
-            if (s != null) hit(tx, tabsY, tw, lh, () -> { click(); tab = t; buildId = ""; scroll = 0; });
+        for (Section t : Section.values()) {
+            int tw = width(t.label) + 34;
+            boolean active = t == section;
+            rect(tx, rowY, tw, rowH, active ? line : 0x66000000);
+            rect(tx + 1, rowY + 1, tw - 2, rowH - 1, active ? bg : over(tx, rowY, tw, rowH) ? grass : grass2);
+            icon(t.icon, tx + 6, rowY + 3, 12);
+            text(t.label, tx + 24, rowY + 6, active ? ink : WHITE);
+            hit(tx, rowY, tw, rowH, t.label, () -> { click(); section = t; scroll = 0; });
             tx += tw + 3;
         }
-        if (s != null && s.awake != null) {
-            boolean night = s.me.night;
-            String label = night ? "Мне нужна ночь ✔" : "Мне нужна ночь";
-            if (tx + buttonWidth(label) + 6 > x0 + w) label = "Ночь";
-            int nw = buttonWidth(label), nx = x0 + w - 6 - nw, ny = tabsY - 1;
-            button(label, nx, ny, night ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("night", !night),
-                    r -> night ? "Вы больше не держите ночь" : "Пока вы на сервере, ночь пропускается, только если спят все", null));
-            tip(nx, ny, nw, BTN_H, (s.awake.isEmpty() ? "Сейчас хватает одного спящего. " : "Спать должны все, ночь нужна: " + String.join(", ", s.awake) + ". ")
-                    + (night ? "Нажмите, если ночь вам больше не нужна" : "Нажмите, если ночь нужна вам"));
-        }
         // the strip of grass and dirt under the header
-        int dy = tabsY + lh;
+        int dy = rowY + rowH;
         for (int i = 0; i < w; i += 4) {
             int cw = Math.min(4, w - i);
             rect(x0 + i, dy, cw, 4, i / 4 % 2 == 0 ? DIRT : DIRT2);
             rect(x0 + i, dy + 4, cw, 4, i / 4 % 2 == 0 ? DIRT3 : DIRT);
             if (i / 4 % 5 != 3) rect(x0 + i, dy, cw, 3, i / 4 % 5 == 4 ? grass2 : grass);
         }
+        if (!pages) return;
+        int py = dy + 8;
+        rect(x0, py, w, 20, card);
+        rect(x0, py + 20, w, 1, line);
+        tx = x0 + 6;
+        for (Tab t : Tab.values()) {
+            int tw = width(t.label) + 14;
+            boolean active = s != null && t == tab;
+            if (!active && s != null && over(tx, py, tw, 20)) rect(tx, py, tw, 20, soft);
+            text(t.label, tx + 7, py + 6, active ? ink : mut);
+            if (active) rect(tx + 3, py + 17, tw - 6, 3, grass);
+            if (s != null) hit(tx, py, tw, 20, t.label, () -> { click(); tab = t; buildId = ""; scroll = 0; });
+            tx += tw;
+        }
+        if (s == null || s.me.all == null) return;
+        // the admin: as a player, or everything
+        boolean all = s.me.all;
+        String label = tx + buttonWidth("Все постройки") + 8 > x0 + w ? "Все" : "Все постройки";
+        int aw = buttonWidth(label), ax = x0 + w - 6 - aw;
+        button(label, ax, py + 2, all ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("all", !all),
+                r -> all ? "Видны только ваши колонии, личные постройки и те, куда вас пригласили" : "Режим админа: видны постройки всех колоний", null));
+        tip(ax, py + 2, aw, BTN_H, all ? "Включено: видны все колонии. Нажмите, чтобы скрыть чужие" : "Выключено: чужие постройки скрыты. Нажмите, чтобы видеть все колонии");
     }
 
-    /** Every press goes on to the next: the cape of each of the player's colonies, then none. */
-    private void cape(int right) {
-        List<Model.Colony> all = s.me.capes;
-        int now = -1;
-        for (int i = 0; i < all.size(); i++) if (all.get(i).id.equals(s.me.cape)) now = i;
-        Model.Colony next = now + 1 < all.size() ? all.get(now + 1) : null;
-        boolean on = now >= 0;
-        String label = on ? "Плащ ✔" : "Плащ";
-        int bw = buttonWidth(label), x = right - bw - 3;
-        if (on && s.me.pack != null) {
+    // ---------- «Плащ»
+
+    private static final int LOOK_W = 104, LOOK_H = 150;
+
+    private int cloak(int x, int y, int cw) {
+        List<Model.Colony> mine = s.me.capes;
+        if (mine == null || mine.isEmpty()) return card(x, y, cw, line, y1 -> {
+            big("Плаща пока нет", x + 10, y1, 1.4f, ink, false);
+            return wrap("Плащ с флагом получает каждый участник колонии. Вступите в колонию MineColonies или основайте свою, и он появится сам.", x + 10, y1 + 17, cw - 20, mut);
+        }) + 8;
+        boolean on = s.me.cape != null && !s.me.cape.isEmpty(), hood = Boolean.TRUE.equals(s.me.hood);
+        int left = x + LOOK_W + 8, rw = cw - LOOK_W - 8;
+        box(x, y, LOOK_W, LOOK_H, card, line);
+        self(x + 1, y + 1, LOOK_W - 2, LOOK_H - 2);
+        int ry = card(left, y, rw, line, y1 -> {
+            int yy = setting("Плащ колонии", "Флаг на спине рисует владелец колонии в ратуше.", on, true, left + 10, y1, rw - 20,
+                    () -> run("PATCH", "/api/me", Map.of("cape", on ? "" : mine.get(0).id), r -> on ? "Плащ снят" : "Плащ надет, его видят все", null));
+            if (mine.size() < 2) return yy;
+            text("Чей плащ носить:", left + 10, yy + 6, mut);
+            Flow f = new Flow(left + 10, yy + 18, rw - 20, 18);
+            for (Model.Colony c : mine) {
+                String n = fit(c.name, rw - 32);
+                boolean worn = c.id.equals(s.me.cape);
+                f.place(buttonWidth(n));
+                button(n, f.x, f.y, worn ? Look.GO : Look.PLAIN, !working && !worn, () -> run("PATCH", "/api/me", Map.of("cape", c.id), r -> "На вас плащ колонии «" + c.name + "»", null));
+            }
+            return f.y + BTN_H;
+        }) + 6;
+        if (s.me.hood != null) ry = card(left, ry, rw, hood ? GOLD : line, y1 -> setting("Капюшон", !on ? "Работает только вместе с плащом." : Cape.wings() ? Cape.WINGS + "."
+                        : "Инкогнито: над головой нет ника, на карте нет вашей метки, лицо в тени. Быстрая клавиша: " + MineCommunism.hoodKey() + ". В чате и в списке игроков ник остаётся.",
+                hood && !Cape.wings(), on && !Cape.wings(), left + 10, y1, rw - 20, () -> run("PATCH", "/api/me", Map.of("hood", !hood), r -> hood ? Cape.HOOD_OFF : Cape.HOOD_ON, null))) + 6;
+        if (s.me.pack != null) {
             boolean pack = s.me.pack;
-            String what = pack ? "Рюкзак ✔" : "Рюкзак";
-            int pw = buttonWidth(what), px = x - pw - 3;
-            button(what, px, y0 + 5, pack ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("pack", !pack),
-                    r -> pack ? "Плащ виден всегда, рюкзак под ним скрыт" : "Когда надет рюкзак, виден он, а не плащ", null));
-            tip(px, y0 + 5, pw, BTN_H, pack ? "Когда надет рюкзак, виден он, а плащ скрыт. Нажмите, чтобы плащ был виден всегда" : "Плащ виден всегда, рюкзак под ним скрыт. Нажмите, чтобы показывать рюкзак вместо плаща");
+            ry = card(left, ry, rw, line, y1 -> setting("Рюкзак вместо плаща", !on ? "Плащ снят, рюкзак и так виден."
+                            : hood ? "Под капюшоном всегда виден плащ." : "Когда рюкзак надет, показывать его, а плащ прятать.", pack, on, left + 10, y1, rw - 20,
+                    () -> run("PATCH", "/api/me", Map.of("pack", !pack), r -> pack ? "Плащ виден всегда, рюкзак под ним скрыт" : "Когда надет рюкзак, виден он, а не плащ", null))) + 6;
         }
-        button(label, x, y0 + 5, on ? Look.GO : Look.PLAIN, !working, () -> run("PATCH", "/api/me", Map.of("cape", next == null ? "" : next.id),
-                r -> next == null ? "Плащ снят" : "На вас плащ колонии «" + next.name + "»", null));
-        tip(x, y0 + 5, bw, BTN_H, (on ? "На вас плащ колонии «" + all.get(now).name + "», его видят все. " : "Плащ снят. ")
-                + (next == null ? "Нажмите, чтобы снять" : "Нажмите, чтобы надеть плащ колонии «" + next.name + "»"));
+        return Math.max(y + LOOK_H, ry - 6) + 8;
+    }
+
+    /** A name, what it does and a switch at the right. */
+    private int setting(String name, String what, boolean on, boolean enabled, int x, int y, int cw, Runnable change) {
+        String label = on ? "Вкл" : "Выкл";
+        int bw = Math.max(buttonWidth("Выкл"), buttonWidth("Вкл")) + 4;
+        bold(fit(name, cw - bw - 8), x, y + 3, ink);
+        button(label, x + cw - bw, y, bw, on ? Look.GO : Look.PLAIN, enabled && !working, change);
+        if (enabled && !working) hit(x + cw - bw, y, bw, BTN_H, name, () -> { click(); change.run(); });
+        return wrap(what, x, y + 18, cw, mut) - 2;
+    }
+
+    /** The player as others see them, slowly turning around. */
+    private void self(int x, int y, int w, int h) {
+        var p = Minecraft.getInstance().player;
+        if (dry || p == null) return;
+        float turn = Util.getMillis() % 12000 / 12000f * 360, body = p.yBodyRot, bodyO = p.yBodyRotO, yaw = p.getYRot(), yawO = p.yRotO, pitch = p.getXRot(), pitchO = p.xRotO, head = p.yHeadRot, headO = p.yHeadRotO;
+        p.yBodyRot = p.yBodyRotO = turn; p.setYRot(turn); p.yRotO = turn; p.setXRot(0); p.xRotO = 0; p.yHeadRot = p.yHeadRotO = turn;
+        try { InventoryScreen.renderEntityInInventory(g, x + w / 2, y + h - 16, 58, new Quaternionf().rotateZ((float) Math.PI).rotateX(-0.12f), null, p); }
+        finally { p.yBodyRot = body; p.yBodyRotO = bodyO; p.setYRot(yaw); p.yRotO = yawO; p.setXRot(pitch); p.xRotO = pitchO; p.yHeadRot = head; p.yHeadRotO = headO; }
+    }
+
+    // ---------- «Сон»
+
+    private int sleep(int x, int y, int cw) {
+        if (s.awake == null) return card(x, y, cw, line, y1 -> wrap("На этом сервере старая версия мода, она не умеет пропускать ночь.", x + 10, y1, cw - 20, mut)) + 8;
+        boolean free = s.awake.isEmpty(), night = s.me.night;
+        y = card(x, y, cw, free ? line : GOLD, y1 -> {
+            icon(new ItemStack(free ? Items.RED_BED : Items.CLOCK), x + 10, y1, 28);
+            big(free ? "Хватит одного спящего" : "Спать должны все", x + 46, y1 + 2, 1.4f, ink, false);
+            return Math.max(y1 + 28, wrap(free ? "Кто угодно ложится в кровать, и ночь пропускается для всех." : "Ночь сейчас нужна: " + String.join(", ", s.awake) + ".", x + 46, y1 + 17, cw - 56, mut));
+        }) + 8;
+        return card(x, y, cw, line, y1 -> setting("Мне нужна ночь", "Включите, если ночью у вас дела, например охота на мобов. Пока вы на сервере, ночь пропускается, только если спят все. Когда ночь станет не нужна, выключите.",
+                night, true, x + 10, y1, cw - 20, () -> run("PATCH", "/api/me", Map.of("night", !night), r -> night ? "Вы больше не держите ночь" : "Пока вы на сервере, ночь пропускается, только если спят все", null))) + 8;
     }
 
     // ---------- before the first answer
@@ -181,7 +245,7 @@ public class ChecklistScreen extends CraftScreen {
     private int waiting(int x, int y, int cw) {
         return card(x, y, cw, line, y1 -> {
             boolean failed = store.phase() == Store.Phase.FAILED;
-            big(failed ? "Чек-лист недоступен" : "Загружаю" + ".".repeat((int) (Util.getMillis() / 500 % 4)), x + 10, y1, 1.4f, ink, false);
+            big(failed ? "Меню недоступно" : "Загружаю" + ".".repeat((int) (Util.getMillis() / 500 % 4)), x + 10, y1, 1.4f, ink, false);
             if (!failed) return y1 + 16;
             int yy = wrap(store.message(), x + 10, y1 + 18, cw - 20, ink) + 4;
             button("Попробовать снова", x + 10, yy, Look.GO, !store.busy(), store::connect);

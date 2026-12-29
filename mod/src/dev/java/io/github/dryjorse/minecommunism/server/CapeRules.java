@@ -36,7 +36,11 @@ public final class CapeRules {
         h.assertTrue(capes.packs(Map.of("a", "Ann")).isEmpty(), "the cape is over the backpack unless asked otherwise");
         ann.pack = true;
         h.assertTrue(capes.packs(Map.of("a", "Ann", "b", "Bob", "x", "Stranger")).toString().equals("[\"a\"]"), "whose backpack is shown");
+        capes.hood(ann, true);
+        h.assertTrue(capes.hoods(Map.of("a", "Ann", "b", "Bob", "x", "Stranger")).toString().equals("[\"a\"]"), "who is under a hood");
+        try { capes.hood(cat, true); h.fail("a hood without a cape"); } catch (Core.Refuse e) { /* as it should be */ }
         capes.choose(ann, "");
+        h.assertTrue(capes.hoods(Map.of("a", "Ann")).isEmpty(), "no cape, but still a hood");
         h.assertTrue(capes.worn(ann) == null, "taken off, but still worn");
         JsonObject all = capes.all(Map.of("a", "Ann", "b", "Bob", "c", "Cat", "x", "Stranger"));
         h.assertTrue(all.toString().equals("{\"b\":[[\"b\",1]]}"), all.toString());

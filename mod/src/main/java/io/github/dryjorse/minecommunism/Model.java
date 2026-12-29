@@ -34,7 +34,8 @@ public final class Model {
     /** all: an admin who sees every colony's builds; null for the others */
     public static class Me { public String id, name; public boolean admin; public Boolean all; /** needs the night: everyone has to sleep to skip it */ public boolean night;
         /** the colonies whose cape the player may wear, null from an older server; the one worn now or "" */ public List<Colony> capes; public String cape;
-        /** the backpack is shown instead of the cape; null when the server has no backpacks */ public Boolean pack; }
+        /** the backpack is shown instead of the cape; null when the server has no backpacks */ public Boolean pack;
+        /** the hood is on; null from an older server */ public Boolean hood; }
 
     public static class Player { public String id, name, mc; public boolean admin; }
 

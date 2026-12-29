@@ -20,6 +20,8 @@ import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.core.Holder;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -27,7 +29,9 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ElytraItem;
 import net.minecraft.world.level.block.entity.BannerPattern;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.RenderNameTagEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
+import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import org.joml.Matrix3f;
@@ -53,19 +57,49 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     private static Map<UUID, List<Pair<Holder<BannerPattern>, DyeColor>>> worn = new HashMap<>();
     /** who would rather show the backpack */
     public static Set<UUID> packs = Set.of();
+    /** who has the hood on: no name over the head, no mark on the map */
+    public static Set<UUID> hoods = Set.of();
     private static int visit;
 
-    static void forget() { visit++; worn = new HashMap<>(); packs = Set.of(); }
+    static void forget() { visit++; worn = new HashMap<>(); packs = Set.of(); hoods = Set.of(); }
     /** Asks the server; from then on it also tells about every change. */
     static void fetch() {
         if (!Api.present()) return;
         int at = visit;
         Api.ask("GET", "/api/capes", null).thenAccept(o -> Minecraft.getInstance().execute(() -> { if (at != visit) return;
             accept(o.getAsJsonObject("capes"));
-            Set<UUID> p = new HashSet<>();
-            if (o.has("packs")) for (JsonElement x : o.getAsJsonArray("packs")) p.add(UUID.fromString(x.getAsString()));
-            packs = p;
+            packs = ids(o, "packs"); hoods = ids(o, "hoods");
         }));
+    }
+    private static Set<UUID> ids(JsonObject o, String name) {
+        Set<UUID> all = new HashSet<>();
+        if (o.has(name)) for (JsonElement x : o.getAsJsonArray(name)) all.add(UUID.fromString(x.getAsString()));
+        return all;
+    }
+    /** The key: puts the hood on or takes it off. */
+    static void hood() {
+        var me = Minecraft.getInstance().player;
+        if (me == null) return;
+        boolean on = !hoods.contains(me.getUUID());
+        if (on && wings()) { me.displayClientMessage(Component.literal(WINGS), true); return; }
+        Api.ask("PATCH", "/api/me", Map.of("hood", on)).whenComplete((o, e) -> Minecraft.getInstance().execute(() ->
+                me.displayClientMessage(Component.literal(e != null ? Api.failure(e).getMessage() : on ? HOOD_ON : HOOD_OFF), true)));
+    }
+    /** Wings take the place of the cloak, and there is no hood without it. */
+    static boolean wings() { var me = Minecraft.getInstance().player; return me != null && me.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ElytraItem; }
+    static final String WINGS = "С элитрами плаща и капюшона нет: ник и метка на карте видны";
+    static final String HOOD_ON = "Капюшон надет: ник над головой и метка на карте скрыты", HOOD_OFF = "Капюшон снят: вас снова видно по нику и на карте";
+
+    static void name(RenderNameTagEvent e) {
+        if (e.getEntity() instanceof AbstractClientPlayer p && hoods.contains(p.getUUID())) e.setResult(Event.Result.DENY);
+    }
+    /** What the map is about to show, without those in hoods. Its things are known only by the name of the player's id. */
+    public static List<?> unmasked(List<?> players) {
+        if (hoods.isEmpty() || players.isEmpty()) return players;
+        List<Object> out = new ArrayList<>();
+        for (Object o : players) try { if (!hoods.contains(UUID.fromString((String) o.getClass().getField("entityId").get(o)))) out.add(o); }
+        catch (ReflectiveOperationException | RuntimeException x) { out.add(o); }
+        return out;
     }
     public static void accept(JsonObject capes) {
         Map<UUID, List<Pair<Holder<BannerPattern>, DyeColor>>> next = new HashMap<>();
@@ -110,7 +144,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     private static boolean seen(AbstractClientPlayer p) {
         if (!worn.containsKey(p.getUUID()) || p.isInvisible() || p.isSpectator() || p.isSleeping()) return false;
         if (p.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ElytraItem) return false;
-        if (backpack != null && packs.contains(p.getUUID())) try { return !(boolean) backpack.invoke(null, p); }
+        if (backpack != null && packs.contains(p.getUUID()) && !hoods.contains(p.getUUID())) try { return !(boolean) backpack.invoke(null, p); }
         catch (ReflectiveOperationException x) { backpack = null; MineCommunism.LOG.warn("Cannot tell who wears a backpack", x); }
         return true;
     }
@@ -134,7 +168,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     /** Under a cloak nobody swings their arms widely: most of what walking adds to them is taken back. A blow or a drawn bow stays as it is. */
     public static void calm(PlayerModel<?> m, AbstractClientPlayer p, float limb, float amount) {
         if (m.swimAmount > 0 || !seen(p)) return;
-        if (!p.isPassenger()) { m.rightLeg.xRot *= 0.65f; m.leftLeg.xRot *= 0.65f; } // shorter steps
+        if (!p.isPassenger()) { m.rightLeg.xRot *= 0.55f; m.leftLeg.xRot *= 0.55f; } // shorter steps
         if (m.leftArmPose.isTwoHanded() || m.rightArmPose.isTwoHanded()) return;
         m.rightArm.xRot -= Mth.cos(limb * 0.6662f + Mth.PI) * amount * CALM * swing(m.rightArmPose);
         m.leftArm.xRot -= Mth.cos(limb * 0.6662f) * amount * CALM * swing(m.leftArmPose);
@@ -160,8 +194,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     @Override public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer p, float limb, float limbAmount, float partial, float age, float yaw, float pitch) {
         if (!seen(p)) return;
         List<Pair<Holder<BannerPattern>, DyeColor>> flag = worn.get(p.getUUID());
-        float armour = p.getItemBySlot(EquipmentSlot.CHEST).isEmpty() ? 0 : 0.9f;
-        shape(p, partial, age, armour);
+        shape(p, partial, age);
 
         pose.pushPose();
         getParentModel().body.translateAndRotate(pose);
@@ -195,7 +228,70 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             for (int r = FLAG_TOP; r < FLAG_END; r += step) for (int c = MID - FLAG; c < MID + FLAG; c += step) if (facing[r][c] >= 0) pen.patch(out, normal, shade, r, c, step, 1, true);
         }
         pose.popPose();
+        if (hoods.contains(p.getUUID())) {
+            pose.pushPose();
+            pose.scale(1 / 16f, 1 / 16f, 1 / 16f);
+            hood(new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0)), buffers, ground, p.getItemBySlot(EquipmentSlot.HEAD).isEmpty() ? 0 : 0.8f);
+            pose.popPose();
+        }
     }
+
+    // ---------- the hood: arches from the rim over the face to the seam at the back; the lower ends stay at the neck while the head turns
+
+    private static final int ARCHES = 8, BENDS = 16;
+    /** of every arch: how far back, half the width, the top */
+    private static final float[][] ARCH = {{-6f, 5f, -9.3f}, {-4.6f, 5.5f, -9.9f}, {-1f, 5.8f, -10.2f}, {2.6f, 5.8f, -10.1f}, {5f, 5.4f, -9.8f}, {6.7f, 4.3f, -8.8f}, {8f, 2.6f, -7.4f}, {8.6f, 1.1f, -6.3f}, {8.7f, 0, -5.6f}};
+    private final float[][][] hoodOut = new float[ARCHES + 1][BENDS + 1][3], hoodIn = new float[ARCHES + 1][BENDS + 1][3], hoodWay = new float[ARCHES + 1][BENDS + 1][3];
+
+    private void hood(Pen pen, MultiBufferSource buffers, float[] ground, float helmet) {
+        ModelPart head = getParentModel().head;
+        for (int a = 0; a <= ARCHES; a++) for (int c = 0; c <= BENDS; c++) {
+            float half = ARCH[a][1] * (1 + helmet * 0.16f), top = ARCH[a][2] - helmet, z = ARCH[a][0] * (1 + helmet * 0.13f), mid = Math.min(-3.6f, top + half);
+            float u = 2f * c / BENDS - 1, x, y, low = 0;
+            if (Math.abs(u) <= 0.5f) {
+                float w = u * Mth.PI, s = Mth.sin(w), k = Mth.cos(w), q = (float) Math.pow(Math.pow(Math.abs(s), 3.4) + Math.pow(Math.abs(k), 3.4), -1 / 3.4);
+                x = s * q * half; y = mid - k * q * (mid - top);
+            } else {
+                low = (Math.abs(u) - 0.5f) * 2;
+                x = Math.signum(u) * half * (1 - 0.14f * low * low); y = Mth.lerp(low, mid, 0.9f); z *= 1 - (z < 0 ? 0.34f : 0.42f) * low * low;
+            }
+            float with = 1 - 0.75f * low * low, up = head.xRot * with, turn = head.yRot * with;
+            float y1 = y * Mth.cos(up) - z * Mth.sin(up), z1 = y * Mth.sin(up) + z * Mth.cos(up);
+            float[] o = hoodOut[a][c];
+            o[0] = head.x + x * Mth.cos(turn) + z1 * Mth.sin(turn); o[1] = head.y + y1; o[2] = head.z - x * Mth.sin(turn) + z1 * Mth.cos(turn);
+        }
+        ways(hoodOut, hoodIn, hoodWay, ARCHES, BENDS, 0.4f);
+        // the seam at the back is one point and looks where all around it look
+        float vx = 0, vy = 0, vz = 0;
+        for (float[] v : hoodWay[ARCHES - 1]) { vx += v[0]; vy += v[1]; vz += v[2]; }
+        float vl = Math.max(0.001f, Mth.sqrt(vx * vx + vy * vy + vz * vz));
+        for (float[] v : hoodWay[ARCHES]) { v[0] = vx / vl; v[1] = vy / vl; v[2] = vz / vl; }
+        pen.place(hoodOut, 1, true); pen.place(hoodIn, 1, true); pen.place(hoodWay, 1, false);
+        pen.to(ModelBakery.BANNER_BASE.buffer(buffers, RenderType::entitySolid));
+        for (int side = 1; side >= -1; side -= 2) {
+            pen.colour(ground, side > 0 ? 1 : 0.45f);
+            float[][][] at = side > 0 ? hoodOut : hoodIn;
+            for (int a = 0; a < ARCHES; a++) for (int c = 0; c < BENDS; c++) for (int i = 0; i < 4; i++) {
+                int j = side > 0 ? i : 3 - i, r = a + j / 2, k = c + (j == 1 || j == 2 ? 1 : 0);
+                pen.point(at[r][k], Mth.lerp(k / (float) BENDS, 3 / 64f, 19 / 64f), Mth.lerp(r / (float) ARCHES, 3 / 64f, 39 / 64f), hoodWay[r][k], side, r == 0 ? 0.86f : 1);
+            }
+        }
+        pen.colour(ground, 0.8f);
+        Vector3f front = pen.turned(0, 0, -1);
+        for (int c = 0; c < BENDS; c++) pen.sides(hoodOut[0][c], hoodIn[0][c], hoodIn[0][c + 1], hoodOut[0][c + 1], front);
+
+        // the face is in the shade
+        float side = 4.8f * (1 + helmet * 0.16f), z = -5.1f - helmet * 0.6f, up = head.xRot, turn = head.yRot;
+        float[][] f = {{-side * 0.7f, -9 - helmet, z}, {side * 0.7f, -9 - helmet, z}, {side, -7 - helmet, z}, {-side, -7 - helmet, z},
+                {-side, -7 - helmet, z}, {side, -7 - helmet, z}, {side * 0.9f, 0, z}, {-side * 0.9f, 0, z}};
+        for (float[] o : f) {
+            float y1 = o[1] * Mth.cos(up) - o[2] * Mth.sin(up), z1 = o[1] * Mth.sin(up) + o[2] * Mth.cos(up), x = o[0];
+            o[0] = head.x + x * Mth.cos(turn) + z1 * Mth.sin(turn); o[1] = head.y + y1; o[2] = head.z - x * Mth.sin(turn) + z1 * Mth.cos(turn);
+        }
+        pen.to(buffers.getBuffer(RenderType.entityTranslucent(SHADE)));
+        pen.shadow(f, front, 0.8f);
+    }
+    private static final ResourceLocation SHADE = new ResourceLocation("textures/misc/white.png");
 
     /** An arm or a leg as the body sees it: where it begins and where it points. */
     private static final class Limb {
@@ -206,6 +302,21 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             float c = Mth.cos(body.xRot), s = Mth.sin(body.xRot);
             x = px; y = c * py + s * pz; z = c * pz - s * py;
             dx = vx; dy = c * vy + s * vz; dz = c * vz - s * vy;
+        }
+        /** The corners of the shoulder: how high it reaches and how far to the front and to the back. */
+        float top, front, rear;
+        void corners(ModelPart part, ModelPart body, float left, float right, float thick) {
+            top = 0; front = 0; rear = 0;
+            float bc = Mth.cos(body.xRot), bs = Mth.sin(body.xRot);
+            for (int i = 0; i < 8; i++) {
+                float cx = (i & 1) == 0 ? left - thick : right + thick, cy = (i & 4) == 0 ? -2 - thick : 2.5f, cz = (i & 2) == 0 ? -2 - thick : 2 + thick;
+                // as the game turns a part: around x, then y, then z
+                float y1 = cy * Mth.cos(part.xRot) - cz * Mth.sin(part.xRot), z1 = cy * Mth.sin(part.xRot) + cz * Mth.cos(part.xRot);
+                float x2 = cx * Mth.cos(part.yRot) + z1 * Mth.sin(part.yRot), z2 = z1 * Mth.cos(part.yRot) - cx * Mth.sin(part.yRot);
+                float y3 = x2 * Mth.sin(part.zRot) + y1 * Mth.cos(part.zRot);
+                float py = part.y + y3 - body.y, pz = part.z + z2 - body.z, h = bc * py + bs * pz, d = bc * pz - bs * py;
+                top = Math.min(top, h); front = Math.min(front, d); rear = Math.max(rear, d);
+            }
         }
         /** How far a raised limb has left the cloak: 0 hangs, 1 sticks out. */
         float raised() { return smooth(0.8f, 0.45f, dy); }
@@ -218,7 +329,9 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
      * Where every point of the cloak is now. It hangs from the shoulders around the whole body; the back lags behind the player as the
      * game's own cape does, arms and legs push the cloth from inside, and a raised arm throws its side open.
      */
-    private void shape(AbstractClientPlayer p, float partial, float age, float armour) {
+    private void shape(AbstractClientPlayer p, float partial, float age) {
+        // how much thicker the armour makes everything; without it there are still the sleeves of the skin
+        float chest = p.getItemBySlot(EquipmentSlot.CHEST).isEmpty() ? 0.25f : 1.05f, legs = !p.getItemBySlot(EquipmentSlot.FEET).isEmpty() ? 1.05f : p.getItemBySlot(EquipmentSlot.LEGS).isEmpty() ? 0.25f : 0.55f;
         double dx = Mth.lerp(partial, p.xCloakO, p.xCloak) - Mth.lerp(partial, p.xo, p.getX());
         double dy = Mth.lerp(partial, p.yCloakO, p.yCloak) - Mth.lerp(partial, p.yo, p.getY());
         double dz = Mth.lerp(partial, p.zCloakO, p.zCloak) - Mth.lerp(partial, p.zo, p.getZ());
@@ -232,17 +345,22 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
 
         PlayerModel<AbstractClientPlayer> m = getParentModel();
         limbs[0].of(m.rightArm, m.body); limbs[1].of(m.leftArm, m.body); limbs[2].of(m.rightLeg, m.body); limbs[3].of(m.leftLeg, m.body);
-        float w = (slim ? 8.1f : 9f) + armour, d = 3.5f + armour;
+        float arm0 = slim ? -2 : -3;
+        limbs[0].corners(m.rightArm, m.body, arm0, 1, chest); limbs[1].corners(m.leftArm, m.body, -1, -arm0, chest);
+        float w = (slim ? 7.9f : 8.8f) + chest;
 
         for (int c = 0; c <= COLS; c++) {
             int k = c - MID, sign = k < 0 ? -1 : 1, n = Math.abs(k); // negative x is the player's right
             Limb arm = limbs[k < 0 ? 0 : 1];
             float open = Math.max(arm.raised(), riding ? 0.75f : Mth.clamp(back - 0.25f, 0, 1) * 0.1f);
+            // over the back one shoulder passes into the other
+            float mix = Mth.clamp((k + FLAG) / (2f * FLAG), 0, 1), top = Math.max(-3.4f, Mth.lerp(mix, limbs[0].top, limbs[1].top)) - 0.6f;
+            float front = Math.max(3.3f + chest, 1.5f - arm.front), rear = Math.max(3.3f + chest, 0.9f + Mth.lerp(mix, limbs[0].rear, limbs[1].rear));
             float px = 0, py = 0, pz = 0, ox = 0, oz = 0, behind = 0;
             for (int r = 0; r <= ROWS; r++) {
                 float s = Math.max(0, r - 1) / (float) (ROWS - 1);
                 if (r <= 1 || open > 0) { // the ring this column hangs from; an open side slips off to the back below the shoulder
-                    float a = r == 0 ? 4.7f : w, b = r == 0 ? 4.4f : d, ring, flagHalf = r == 0 ? 2.6f : 5f;
+                    float a = r == 0 ? 4.7f : w, b = r == 0 ? 4.4f : front, ring, flagHalf = r == 0 ? 2.6f : 5f;
                     if (n <= FLAG) ring = (float) Math.asin(flagHalf * n / FLAG / a);
                     else {
                         float first = (float) Math.asin(flagHalf / a), last = Mth.PI - (float) Math.asin((r == 0 ? 1.1f : 0.8f) / a);
@@ -250,11 +368,13 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                         ring = Mth.lerp((n - FLAG) / (float) WRAP, first, last);
                     }
                     // a rounded rectangle, not an ellipse: the shoulders have corners
-                    float sx = Mth.sin(ring) * a, sz = Mth.cos(ring) * b, q = (float) Math.pow(Math.pow(Math.abs(sx) / a, 4) + Math.pow(Math.abs(sz) / b, 4), -0.25);
+                    if (r > 0 && Mth.cos(ring) > 0) b = rear;
+                    float sx = Mth.sin(ring) * a, sz = Mth.cos(ring) * b, corner = r == 0 ? 4 : 7, q = (float) Math.pow(Math.pow(Math.abs(sx) / a, corner) + Math.pow(Math.abs(sz) / b, corner), -1 / corner);
                     float x = sx * q * sign, z = sz * q;
                     float nx = x / a * Math.abs(x / a), nz = z / b * Math.abs(z / b), len = Mth.sqrt(nx * nx + nz * nz);
                     ox = nx / len; oz = nz / len; behind = (1 + oz) / 2;
-                    if (r <= 1) { px = x; pz = z; py = r == 0 ? -0.55f : -0.2f; }
+                    if (r <= 1) { px = x; pz = z; // between the shoulders the cloth lies low, or it would cut into a helmet
+                        py = Math.min(Mth.lerp(r == 0 ? smooth(4, 7, n) : smooth(2, 4, n), -chest - 0.15f, top), -0.55f) - (r == 0 ? 0.15f : 0); }
                     else { px += x - ringX[c]; pz += z - ringZ[c]; }
                     ringX[c] = x; ringZ[c] = z;
                 }
@@ -270,10 +390,10 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                 // the slit widens towards the feet
                 float x = px, z = pz;
                 if (n == MID && r > 0) x += sign * 1.7f * s * (1 - open); else if (n == MID - 1) x += sign * 0.7f * s * (1 - open);
-                float free = z;
+                float free = z, freeX = x, tight = 0;
                 if (r > 1 && py < 13 && Math.abs(x) < 6) { // the body itself
-                    float want = (oz < 0 ? -1 : 1) * (2.7f + armour);
-                    if (oz < 0 ? want < z : want > z) z = Mth.lerp(smooth(6, 4.2f, Math.abs(x)), z, want);
+                    float want = (oz < 0 ? -1 : 1) * (2.6f + chest);
+                    if (oz < 0 ? want < z : want > z) { tight = smooth(6, 4.2f, Math.abs(x)); z = Mth.lerp(tight, z, want); }
                 }
                 for (int i = 0; i < 4 && r > 1; i++) {
                     Limb l = limbs[i];
@@ -281,34 +401,46 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                     float along = (py - l.y) / l.dy;
                     if (along < -2 || along > 15) continue;
                     float cx = l.x + l.dx * along + (i == 0 ? -1 : i == 1 ? 1 : 0), cz = l.z + l.dz * along, near = smooth(4.8f, 2.4f, Math.abs(x - cx)) * (1 - l.raised()) * smooth(15, 11.5f, along);
-                    float want = cz + (oz < 0 ? -1 : 1) * (2.9f + (i < 2 ? armour * 0.5f : 0));
-                    if (oz < 0 ? want < z : want > z) z = Mth.lerp(near, z, want);
+                    float half = 2 + (i < 2 ? chest : legs), want = cz + (oz < 0 ? -1 : 1) * (half + 0.6f);
+                    if (oz < 0 ? want < z : want > z) { z = Mth.lerp(near, z, want); tight = Math.max(tight, near); }
+                    // and to the side
+                    if (Math.abs(ox) < 0.35f || (i % 2 == 0) != (k < 0)) continue;
+                    float wide = cx + sign * ((slim && i < 2 ? 1.5f : 2) + (i < 2 ? chest : legs) + 0.6f), close = smooth(half + 2.2f, half, Math.abs(z - cz)) * (1 - l.raised()) * smooth(15, 11.5f, along);
+                    if (wide * sign > x * sign) { x = Mth.lerp(close, x, wide); tight = Math.max(tight, close); }
                 }
                 // folds, deeper towards the hem
                 float wave = Mth.cos(n * 1.75f + 0.4f * Mth.sin(t * 0.7f + sign));
                 shade[r][c] = r == 0 ? 0.8f : 1 - (0.06f + 0.16f * s) * (1 - wave) / 2 * (n <= FLAG ? 0.6f : 1); // it is darker inside a fold
                 float fold = r == 0 ? 0 : (0.15f + 0.85f * s) * wave * (n <= FLAG ? 0.6f : 1);
+                if (fold < 0) fold *= 1 - tight; // no fold goes into what presses from inside
                 float[] o = out[r][c];
-                o[0] = x + ox * fold; o[1] = py; o[2] = free + oz * fold;
-                push[r] = z - free;
+                o[0] = freeX + ox * fold; o[1] = py; o[2] = free + oz * fold;
+                push[r] = z - free; pushX[r] = x - freeX;
             }
             // what presses from inside is felt a little above and below too, or the flag would break there
             for (int r = 1; r <= ROWS; r++) {
-                float soft = (push[Math.max(0, r - 2)] + 2 * push[r - 1] + 3 * push[r] + 2 * push[Math.min(ROWS, r + 1)] + push[Math.min(ROWS, r + 2)]) / 9;
-                out[r][c][2] += Math.abs(soft) > Math.abs(push[r]) * 0.9f ? soft : push[r] * 0.9f;
+                out[r][c][2] += soft(push, r); out[r][c][0] += soft(pushX, r);
             }
         }
-        for (int r = 0; r <= ROWS; r++) for (int c = 0; c <= COLS; c++) { // the normal is across both threads of the cloth
-            float[] a = out[r][Math.max(0, c - 1)], b = out[r][Math.min(COLS, c + 1)], e = out[Math.max(0, r - 1)][c], g = out[Math.min(ROWS, r + 1)][c], o = out[r][c], i = in[r][c], v = normal[r][c];
+        ways(out, in, normal, ROWS, COLS, THICK);
+    }
+    private static float soft(float[] push, int r) {
+        float soft = (push[Math.max(0, r - 2)] + 2 * push[r - 1] + 3 * push[r] + 2 * push[Math.min(ROWS, r + 1)] + push[Math.min(ROWS, r + 2)]) / 9;
+        return Math.abs(soft) > Math.abs(push[r]) * 0.95f ? soft : push[r] * 0.95f;
+    }
+    /** Where every point looks, and the lining a little under it. */
+    private static void ways(float[][][] out, float[][][] in, float[][][] normal, int rows, int cols, float thick) {
+        for (int r = 0; r <= rows; r++) for (int c = 0; c <= cols; c++) { // the normal is across both threads of the cloth
+            float[] a = out[r][Math.max(0, c - 1)], b = out[r][Math.min(cols, c + 1)], e = out[Math.max(0, r - 1)][c], g = out[Math.min(rows, r + 1)][c], o = out[r][c], i = in[r][c], v = normal[r][c];
             float ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2], gx = g[0] - e[0], gy = g[1] - e[1], gz = g[2] - e[2];
             float nx = ay * gz - az * gy, ny = az * gx - ax * gz, nz = ax * gy - ay * gx, len = Math.max(1e-4f, Mth.sqrt(nx * nx + ny * ny + nz * nz));
             v[0] = nx / len; v[1] = ny / len; v[2] = nz / len;
-            for (int j = 0; j < 3; j++) i[j] = o[j] - v[j] * THICK;
+            for (int j = 0; j < 3; j++) i[j] = o[j] - v[j] * thick;
         }
     }
     /** 1: seen from outside, -1: from inside, 0: hard to tell */
     private final int[][] facing = new int[ROWS][COLS];
-    private final float[] push = new float[ROWS + 1];
+    private final float[] push = new float[ROWS + 1], pushX = new float[ROWS + 1];
     private final float[][] shade = new float[ROWS + 1][COLS + 1];
     private final float[] ringX = new float[COLS + 1], ringZ = new float[COLS + 1];
 
@@ -340,7 +472,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         void colour(float[] c, float shade) { r = c[0] * shade; g = c[1] * shade; b = c[2] * shade; }
         /** The game's own way to turn every point makes new objects; so the cloth's points are turned here, once for all of its layers. */
         void place(float[][][] points, int step, boolean position) {
-            for (int r = 0; r <= ROWS; r += step) for (int c = 0; c <= COLS; c += step) {
+            for (int r = 0; r < points.length; r += step) for (int c = 0; c < points[r].length; c += step) {
                 float[] p = points[r][c];
                 if (position) at.transformPosition(p[0], p[1], p[2], tmp); else turn.transform(tmp.set(p[0], p[1], p[2]));
                 p[0] = tmp.x; p[1] = tmp.y; p[2] = tmp.z;
@@ -355,6 +487,12 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             float ua = flag ? u(a) : plainU(a), ub = flag ? u(b) : plainU(b), vr = flag ? v(r) : plainV(r), vd = flag ? v(d) : plainV(d);
             point(at[r][a], ua, vr, normal[r][a], facing, shade[r][a]); point(at[r][b], ub, vr, normal[r][b], facing, shade[r][b]);
             point(at[d][b], ub, vd, normal[d][b], facing, shade[d][b]); point(at[d][a], ua, vd, normal[d][a], facing, shade[d][a]);
+        }
+        void shadow(float[][] f, Vector3f n, float dark) {
+            for (float[] p : f) { // this kind of surface is seen from both sides anyway
+                at.transformPosition(p[0], p[1], p[2], tmp);
+                to.vertex(tmp.x, tmp.y, tmp.z, 0, 0, 0, dark, 0.5f, 0.5f, overlay, light, n.x, n.y, n.z);
+            }
         }
         void sides(float[] p, float[] q, float[] s, float[] t, Vector3f n) { placed(p, q, s, t, n); placed(t, s, q, p, n); }
         void placed(float[] p, float[] q, float[] s, float[] t, Vector3f n) {

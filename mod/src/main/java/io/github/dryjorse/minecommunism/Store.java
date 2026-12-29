@@ -90,7 +90,7 @@ public final class Store {
         phase = Phase.CONNECTING; message = "";
         if (!Api.present()) {
             phase = Phase.FAILED;
-            message = Minecraft.getInstance().getConnection() == null ? "Чек-лист хранится на сервере Minecraft. Зайдите на сервер и откройте окно там." : "На этом сервере нет мода MineCommunism.";
+            message = Minecraft.getInstance().getConnection() == null ? "Данные колонии хранятся на сервере Minecraft. Зайдите на сервер и откройте окно там." : "На этом сервере нет мода MineCommunism.";
             return;
         }
         int at = visit;
