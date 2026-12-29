@@ -27,10 +27,11 @@ public class MineCommunism {
     public static final Logger LOG = LogUtils.getLogger();
 
     static final ForgeConfigSpec SPEC;
-    public static final ForgeConfigSpec.BooleanValue DARK;
+    public static final ForgeConfigSpec.BooleanValue DARK, MAP_FLAGS;
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
         DARK = b.comment("Dark window").define("dark", true);
+        MAP_FLAGS = b.comment("The flag of a colony covers its whole land on the map; false: a small one at the town hall").define("mapFlags", true);
         SPEC = b.build();
     }
 
@@ -61,6 +62,7 @@ public class MineCommunism {
             Net.onAnswer = Api::answered;
             Net.onChanged = v -> Store.get().changed(v);
             Net.onCapes = Cape::fetch;
+            Net.onBorders = MapBorders::fetch;
             FMLJavaModLoadingContext.get().getModEventBus().addListener(Cape::layers);
             MinecraftForge.EVENT_BUS.addListener(Cape::before);
             MinecraftForge.EVENT_BUS.addListener(Cape::name);

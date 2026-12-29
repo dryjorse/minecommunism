@@ -9,15 +9,19 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ElytraItem;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -48,10 +52,12 @@ public final class Host {
                 .executes(x -> chunks(x.getSource(), null))
                 .then(Commands.literal("on").executes(x -> chunks(x.getSource(), true)))
                 .then(Commands.literal("off").executes(x -> chunks(x.getSource(), false)))));
+        MinecraftForge.EVENT_BUS.addListener((ChunkEvent.Unload e) -> { if (on != null && on.borders != null && e.getLevel() instanceof ServerLevel w && e.getChunk() instanceof LevelChunk c) on.borders.left(w, c); });
+        MinecraftForge.EVENT_BUS.addListener((EntityJoinLevelEvent e) -> { if (on != null && on.borders != null && !e.loadedFromDisk() && Calm.refuses(on.borders, e.getEntity())) e.setCanceled(true); });
         MinecraftForge.EVENT_BUS.addListener((LevelEvent.Save e) -> { if (on != null) on.save(); });
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> { if (on != null && e.phase == TickEvent.Phase.END) on.tick(); });
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> { if (on != null && e.getEntity() instanceof ServerPlayer p) on.user(p); });
-        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> { if (on != null) { on.watching.remove(e.getEntity().getUUID()); on.dressed.remove(e.getEntity().getUUID()); } });
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> { if (on != null) { on.watching.remove(e.getEntity().getUUID()); on.dressed.remove(e.getEntity().getUUID()); on.mapped.remove(e.getEntity().getUUID()); } });
     }
 
     private static final int SAVE_TICKS = 200, CALM_MS = 15_000;
@@ -68,6 +74,10 @@ public final class Host {
     private final Set<UUID> watching = new HashSet<>();
     /** players whose game draws capes */
     private final Set<UUID> dressed = new HashSet<>();
+    /** players whose map shows the colonies */
+    private final Set<UUID> mapped = new HashSet<>();
+    /** null: no MineColonies, or a version that cannot be read */
+    private Borders borders;
     private final Capes capes;
     private JsonObject cloaks = new JsonObject();
     { cloaks.add("capes", new JsonObject()); }
@@ -89,6 +99,7 @@ public final class Host {
         core.layouts = r -> recipes.layout(r, server.overworld());
         colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, capes, new Follow(core, CALM_MS), titles, recipes) : null;
         chunks = colonies == null ? null : new Chunks(server);
+        borders = colonies == null ? null : new Borders(server, core);
         workers = colonies == null ? null : new Workers(core, titles);
         if (!titles.ready()) MineCommunism.LOG.info("The checklist waits for Russian names: they come from the game of the first operator with the mod who joins");
     }
@@ -108,6 +119,8 @@ public final class Host {
         if (ticks % 40 == 20 && colonies != null && !racksBroken) racks();
         if (ticks % 200 == 30 && workers != null) hands();
         if (chunks != null) hold();
+        if (borders != null) land();
+        if (borders != null && ticks % 10 == 3) Calm.look(server, borders);
         if (ticks % 10 == 5) nights();
         if (ticks % 10 == 7) capes();
         if (ticks % SAVE_TICKS == 0) save();
@@ -153,6 +166,12 @@ public final class Host {
             if (!warned) MineCommunism.LOG.error("Cannot read colonies from MineColonies", e);
             warned = true;
         }
+    }
+
+    /** The land of the colonies, for the maps of the players. */
+    private void land() {
+        try { if (borders.tick()) for (UUID id : mapped) { ServerPlayer p = server.getPlayerList().getPlayer(id); if (p != null) Net.borders(p); } }
+        catch (RuntimeException | LinkageError e) { borders = null; MineCommunism.LOG.error("Cannot tell the borders of colonies from MineColonies", e); }
     }
 
     /** What the workers do themselves, for the players to see. */
@@ -217,6 +236,10 @@ public final class Host {
         }
         switch (method + " " + path) {
             case "GET /api/capes" -> { dressed.add(p.getUUID()); return cloaks; }
+            case "GET /api/map" -> {
+                if (borders == null) throw new Core.Refuse(404, "Границ колоний нет");
+                mapped.add(p.getUUID()); return borders.now();
+            }
             case "GET /api/hello" -> { o.addProperty("names", u.admin && titles.wanting()); return o; }
             case "POST /api/names" -> {
                 admin(u);

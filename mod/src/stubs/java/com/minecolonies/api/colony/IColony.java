@@ -18,6 +18,7 @@ public interface IColony {
     IRegisteredStructureManager getServerBuildingManager();
     ICitizenManager getCitizenManager();
     net.minecraft.nbt.ListTag getColonyFlag();
+    net.minecraft.ChatFormatting getTeamColonyColor();
     ColonyState getState();
     int getLoadedChunkCount();
 }

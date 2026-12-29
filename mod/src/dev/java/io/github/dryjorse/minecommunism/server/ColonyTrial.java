@@ -42,7 +42,7 @@ public final class ColonyTrial {
     /** long: long enough for MineColonies to bring back lost citizens. guard: a small new colony, then a slow server, then nobody. */
     private static final boolean LONG = HOW[0].equals("long"), GUARD = HOW[0].equals("guard");
 
-    @SubscribeEvent public static void started(ServerStartedEvent e) { t = HOW[0].isEmpty() ? -1 : 0; }
+    @SubscribeEvent public static void started(ServerStartedEvent e) { t = HOW[0].isEmpty() || HOW[0].equals("map") ? -1 : 0; }
     /** inside the tick, so that the server counts it */
     @SubscribeEvent public static void slow(TickEvent.LevelTickEvent e) {
         if (GUARD && t > 1000 && t < 1300 && e.phase == TickEvent.Phase.END && e.level.dimension() == Level.OVERWORLD) try { Thread.sleep(50); } catch (InterruptedException x) { throw new RuntimeException(x); }

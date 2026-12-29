@@ -18,7 +18,15 @@ public final class Stage {
         e.getDispatcher().register(Commands.literal("stage").then(Commands.argument("what", StringArgumentType.greedyString()).executes(c -> {
             String[] p = StringArgumentType.getString(c, "what").split(" ", 2);
             String[] a = (p.length > 1 ? p[1] : "").split(" ");
-            try { if (p[0].equals("colony")) colony(c.getSource().getPlayerOrException(), a[0], a); else builder(c.getSource().getPlayerOrException(), p[0], a); }
+            try {
+                if (p[0].equals("fly")) { // fly WORLD X Y Z
+                    var w = c.getSource().getServer().getLevel(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, new net.minecraft.resources.ResourceLocation(a[0])));
+                    ServerPlayer who = c.getSource().getPlayerOrException();
+                    who.setGameMode(GameType.SPECTATOR);
+                    who.teleportTo(w, Double.parseDouble(a[1]), Double.parseDouble(a[2]), Double.parseDouble(a[3]), 180, 30);
+                    return 1;
+                }
+                if (p[0].equals("colony")) colony(c.getSource().getPlayerOrException(), a[0], a); else builder(c.getSource().getPlayerOrException(), p[0], a); }
             catch (Exception x) { MineCommunism.LOG.error("[shots] stage " + p[0], x); }
             return 1;
         })));

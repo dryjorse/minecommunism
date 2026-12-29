@@ -27,7 +27,8 @@ final class Capes {
 
     Capes(Core core) { this.core = core; }
 
-    void flag(String key, ListTag layers) {
+    void flag(String key, ListTag layers) { flags.put(key, layers(layers)); }
+    static JsonArray layers(ListTag layers) {
         JsonArray a = new JsonArray();
         for (int i = 0; i < Math.min(MAX_LAYERS, layers.size()); i++) {
             CompoundTag t = layers.getCompound(i);
@@ -35,7 +36,7 @@ final class Capes {
             one.add(t.getString("Pattern")); one.add(t.getInt("Color"));
             a.add(one);
         }
-        flags.put(key, a);
+        return a;
     }
 
     /** The colonies of the game this player belongs to, their own first. */

@@ -49,12 +49,13 @@ public final class Net {
     }
     private record Changed(long v) {}
     private record Capes() {}
+    private record Borders() {}
     private record Watch(boolean on) {}
 
     /** Set by the game's client; the server never needs them. */
     static Consumer<JsonObject> onAnswer = o -> {};
     static LongConsumer onChanged = v -> {};
-    static Runnable onCapes = () -> {};
+    static Runnable onCapes = () -> {}, onBorders = () -> {};
 
     /** What has come so far of a message. */
     private static final class Inbox {
@@ -94,6 +95,10 @@ public final class Net {
             c.get().enqueueWork(() -> onCapes.run());
             c.get().setPacketHandled(true);
         }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(4, Borders.class, (m, b) -> {}, b -> new Borders(), (m, c) -> {
+            c.get().enqueueWork(() -> onBorders.run());
+            c.get().setPacketHandled(true);
+        }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
     // ---------- on the server
@@ -122,6 +127,8 @@ public final class Net {
 
     /** Only to those who have asked for capes: an older game does not know this message. */
     public static void capes(ServerPlayer p) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Capes()); }
+    /** The same for those who have asked for the borders of colonies. */
+    public static void borders(ServerPlayer p) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Borders()); }
 
     // ---------- in the game
 

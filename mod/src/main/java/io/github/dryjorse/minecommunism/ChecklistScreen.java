@@ -27,7 +27,7 @@ import java.util.function.IntConsumer;
 public class ChecklistScreen extends FlagScreen {
     static final int STACK = 64;
     /** the big sections; the pages of Tab belong to the first */
-    enum Section { BUILD("Стройка", Items.BRICKS), CAPE("Плащ", Items.WHITE_BANNER), SLEEP("Сон", Items.RED_BED);
+    enum Section { BUILD("Стройка", Items.BRICKS), CAPE("Плащ", Items.WHITE_BANNER), SLEEP("Сон", Items.RED_BED), MAP("Карта", Items.FILLED_MAP);
         final String label; final ItemStack icon; Section(String l, Item i) { label = l; icon = new ItemStack(i); } }
     enum Tab { MY("Мои задания"), BUILDS("Постройки"), CRAFTS("Крафты"), PLAYERS("Игроки"); final String label; Tab(String l) { label = l; } }
 
@@ -80,6 +80,7 @@ public class ChecklistScreen extends FlagScreen {
         if (s == null) end = waiting(x, y, cw);
         else if (section == Section.CAPE) end = drawing() ? flag(x, y, cw, bottom - top) : cloak(x, y, cw);
         else if (section == Section.SLEEP) end = sleep(x, y, cw);
+        else if (section == Section.MAP) end = map(x, y, cw);
         else if (tab == Tab.MY) end = my(x, y, cw);
         else if (tab == Tab.CRAFTS) end = crafts(x, y, cw);
         else if (tab == Tab.PLAYERS) end = players(x, y, cw);
@@ -246,6 +247,24 @@ public class ChecklistScreen extends FlagScreen {
         }) + 8;
         return card(x, y, cw, line, y1 -> setting("Мне нужна ночь", "Включите, если ночью у вас дела, например охота на мобов. Пока вы на сервере, ночь пропускается, только если спят все. Когда ночь станет не нужна, выключите.",
                 night, true, x + 10, y1, cw - 20, () -> run("PATCH", "/api/me", Map.of("night", !night), r -> night ? "Вы больше не держите ночь" : "Пока вы на сервере, ночь пропускается, только если спят все", null))) + 8;
+    }
+
+    // ---------- «Карта»
+
+    private int map(int x, int y, int cw) {
+        if (MapBorders.onChange == null) return card(x, y, cw, line, y1 -> wrap("Колонии видны на карте JourneyMap, а у вас этого мода нет.", x + 10, y1, cw - 20, mut)) + 8;
+        boolean whole = MineCommunism.MAP_FLAGS.get();
+        return card(x, y, cw, line, y1 -> {
+            bold("Колонии на карте", x + 10, y1 + 3, ink);
+            int yy = wrap("Так карта выглядит только у вас, у других игроков она не изменится.", x + 10, y1 + 18, cw - 20, mut) + 4;
+            Flow f = new Flow(x + 10, yy, cw - 20, 18);
+            for (boolean v : new boolean[]{true, false}) {
+                String n = v ? "Флаг на всю землю" : "Флаг у ратуши";
+                f.place(buttonWidth(n));
+                button(n, f.x, f.y, v == whole ? Look.GO : Look.PLAIN, v != whole, () -> { MineCommunism.MAP_FLAGS.set(v); MapBorders.onChange.run(); });
+            }
+            return wrap(whole ? "Вся земля колонии закрашена её флагом. На мини-карте он прозрачнее, чтобы было видно местность." : "Небольшой флаг стоит у ратуши, а земля только обведена и слегка закрашена.", x + 10, f.y + BTN_H + 6, cw - 20, mut) - 2;
+        }) + 8;
     }
 
     // ---------- before the first answer

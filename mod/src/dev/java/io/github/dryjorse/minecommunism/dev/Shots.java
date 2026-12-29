@@ -94,11 +94,13 @@ public final class Shots {
                         new WorldOptions(1, false, false), r -> r.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions());
                 wait = 100;
             }
+            case "lands" -> MineCommunism.LOG.info("[shots] LANDS {}: {}", a, io.github.dryjorse.minecommunism.MapBorders.count());
+            case "enter" -> { mc.createWorldOpenFlows().loadLevel(new TitleScreen(), a); wait = 100; }
             case "press" -> {
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 1, 0);
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 0, 0);
             }
-            case "colony", "shop", "teach", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
+            case "fly", "colony", "shop", "teach", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
             case "run" -> mc.player.connection.sendCommand(a);
             case "actor" -> {
                 String[] q = a.split(" ");
