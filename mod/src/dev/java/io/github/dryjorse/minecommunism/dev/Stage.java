@@ -40,7 +40,7 @@ public final class Stage {
             MineCommunism.LOG.info("[shots] colony {} ready", founded);
         } catch (Exception e) { MineCommunism.LOG.error("[shots] colony", e); }
     }
-    private static Object founded, hut;
+    private static Object founded, hut, shop;
     private static net.minecraft.core.BlockPos hutPos, storePos;
 
     /** The first public method with this name that takes these arguments. */
@@ -74,6 +74,31 @@ public final class Stage {
                 call(citizens, "spawnOrCreateCitizen", data, level, player.blockPosition().offset(3, 0, 3));
                 Object worker = call(hut, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule"), (java.util.function.Predicate<Object>) m -> true);
                 MineCommunism.LOG.info("[shots] hut {} hired {}", hut, call(worker, "assignCitizen", data));
+            }
+            case "shop" -> { // shop sawmill craftsmanship/carpentry/sawmill1 DX: built, with a worker
+                var at = player.blockPosition().offset(Integer.parseInt(a[2]), 0, -8);
+                var block = net.minecraftforge.registries.ForgeRegistries.BLOCKS.getValue(new net.minecraft.resources.ResourceLocation("minecolonies", "blockhut" + a[0]));
+                level.setBlockAndUpdate(at, block.defaultBlockState());
+                call(block, "onBlockPlacedByBuildTool", level, at, level.getBlockState(at), player, new net.minecraft.world.item.ItemStack(block), false, "Medieval Oak", a[1] + ".blueprint");
+                shop = call(call(founded, "getServerBuildingManager"), "getBuilding", at);
+                call(shop, "setBuildingLevel", 1);
+                Object citizens = call(founded, "getCitizenManager"), data = call(citizens, "createAndRegisterCivilianData");
+                call(citizens, "spawnOrCreateCitizen", data, level, player.blockPosition().offset(3, 0, 3));
+                Object worker = call(shop, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule"), (java.util.function.Predicate<Object>) m -> true);
+                MineCommunism.LOG.info("[shots] shop {} hired {}", shop, call(worker, "assignCitizen", data));
+            }
+            case "teach" -> { // teach oak_planks:4 oak_log:1 …
+                Class<?> storage = Class.forName("com.minecolonies.api.crafting.ItemStorage");
+                List<Object> in = new java.util.ArrayList<>();
+                net.minecraft.world.item.ItemStack out = null;
+                for (String x : a) {
+                    String[] q = x.split(":");
+                    var st = new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation(q[0])), Integer.parseInt(q[1]));
+                    if (out == null) out = st; else in.add(storage.getConstructor(net.minecraft.world.item.ItemStack.class).newInstance(st));
+                }
+                Object r = call(call(call(call(call(Class.forName("com.minecolonies.api.crafting.RecipeStorage"), "builder"), "withInputs", in), "withPrimaryOutput", out), "withGridSize", 3), "build");
+                Object token = call(call(call(Class.forName("com.minecolonies.api.colony.IColonyManager"), "getInstance"), "getRecipeManager"), "checkOrAddRecipe", r);
+                call(call(shop, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.AbstractCraftingBuildingModule"), (java.util.function.Predicate<Object>) m -> true), "addRecipeToList", token, false);
             }
             case "order" -> { // "order 3": the hut is taken for a second-level one and ordered up to the third
                 if (a.length > 0 && a[0].matches("\\d")) call(hut, "setBuildingLevel", Integer.parseInt(a[0]) - 1);

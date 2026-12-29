@@ -38,6 +38,8 @@ abstract class Ui extends Screen {
     int mx, my;
     private final List<Hit> hits = new ArrayList<>();
     private int clipTop, clipBottom;
+    /** the last clip, kept for clicks between frames */
+    private int viewTop, viewBottom;
     private String tip;
 
     // the one field being typed in
@@ -66,7 +68,7 @@ abstract class Ui extends Screen {
         if (picker != null) mx = my = -1000; // nothing under the list reacts
     }
 
-    void clip(int x1, int y1, int x2, int y2) { g.enableScissor(x1, y1, x2, y2); clipTop = y1; clipBottom = y2; }
+    void clip(int x1, int y1, int x2, int y2) { g.enableScissor(x1, y1, x2, y2); viewTop = clipTop = y1; viewBottom = clipBottom = y2; }
     void unclip() { g.disableScissor(); clipTop = 0; clipBottom = height; }
 
     void end(int mouseX, int mouseY) {
@@ -93,6 +95,18 @@ abstract class Ui extends Screen {
 
     void rect(int x, int y, int w, int h, int color) { if (!hidden(y, h) && w > 0) g.fill(x, y, x + w, y + h, color); }
     void box(int x, int y, int w, int h, int fill, int border) { rect(x, y, w, h, border); rect(x + 1, y + 1, w - 2, h - 2, fill); }
+
+    void shade(int x, int y, int w, int h, int top, int bottom) { if (!hidden(y, h)) g.fillGradient(x, y, x + w, y + h, top, bottom); }
+    /** the dots of a flag */
+    void picture(Flag.Picture p, int x, int y, int w, int h) {
+        if (p == null || hidden(y, h)) return;
+        RenderSystem.enableBlend();
+        g.blit(p.id, x, y, w, h, 1, 1, Flag.W, Flag.H, 64, 64);
+        RenderSystem.disableBlend();
+    }
+    /** the place is under the mouse and not scrolled away */
+    boolean on(double x, double y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= Math.max(ry, viewTop) && y < Math.min(ry + rh, viewBottom); }
+    boolean choosingFromList() { return picker != null; }
 
     int width(String s) { return font.width(s); }
     String fit(String s, int w) {

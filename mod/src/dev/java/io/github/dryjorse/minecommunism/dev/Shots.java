@@ -98,7 +98,7 @@ public final class Shots {
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 1, 0);
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 0, 0);
             }
-            case "colony", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
+            case "colony", "shop", "teach", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
             case "run" -> mc.player.connection.sendCommand(a);
             case "actor" -> {
                 String[] q = a.split(" ");
@@ -179,6 +179,14 @@ public final class Shots {
                 eye.moveTo(Double.parseDouble(q[0]), Double.parseDouble(q[1]), Double.parseDouble(q[2]), Float.parseFloat(q[3]), Float.parseFloat(q[4]));
                 eye.xo = eye.getX(); eye.yo = eye.getY(); eye.zo = eye.getZ(); eye.yRotO = eye.getYRot(); eye.xRotO = eye.getXRot();
                 mc.setCameraEntity(eye); wait = 0;
+            }
+            case "stroke" -> screen.stroke(java.util.Arrays.stream(a.split(" ")).mapToInt(Integer::parseInt).toArray());
+            case "drop" -> screen.onFilesDrop(List.of(Path.of(a)));
+            case "drawn" -> { // ACTOR FILE: a flag somebody has drawn, as the server sends it
+                String[] q = a.split(" ");
+                var who = new com.google.gson.JsonObject(); var all = new com.google.gson.JsonObject();
+                who.addProperty(actors.get(q[0]).getUUID().toString(), "c"); all.addProperty("c", Files.readString(Path.of(q[1])).trim());
+                io.github.dryjorse.minecommunism.Cape.draw(who, all); wait = 0;
             }
             case "unfold" -> screen.unfold(a);
             case "leave" -> mc.setScreen(null);

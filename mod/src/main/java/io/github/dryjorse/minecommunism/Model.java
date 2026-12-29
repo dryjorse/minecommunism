@@ -63,7 +63,9 @@ public final class Model {
 
     public static class Recipe { public String id, name; public int out; /** brought from the game by the mod */ public boolean game; public List<Amount> from; }
 
-    public static class Colony { public String id, name, color, owner; public List<String> members; public boolean linked; }
+    public static class Colony { public String id, name, color, owner; public List<String> members; public boolean linked;
+        /** only among the capes of the player's own window, and only when they may draw the flag: what they have drawn, or null, and the flag of the town hall */
+        public boolean mine; public String draw; public com.google.gson.JsonArray flag; }
 
     public static class Build {
         public String id, name, desc, colonyId;
@@ -84,10 +86,19 @@ public final class Model {
         /** key of a thing → how many are in the warehouse of its colony; null when nobody has looked */
         public Map<String, Integer> stock;
 
+        /** key of a thing → who in the colony does it; null when nobody has looked or the build is no colony's */
+        public Map<String, Way> ways;
+        /** what the players have to bring, the workers do the rest */
+        public List<Amount> ask;
+
+        Way way(String name) { return ways == null ? null : ways.get(Names.key(name)); }
         /** nobody edits its list by hand */
         boolean led() { return game != null && game.end == null; }
         int inStock(String name) { return stock == null ? 0 : stock.getOrDefault(Names.key(name), 0); }
     }
+
+    /** kind: stock, craft, part (made if `lack` is given), gather, rare, none. by: the workshop. */
+    public static class Way { public String kind, by; public List<String> lack; }
 
     public static class Item {
         public String id, buildId, resource, assignee;

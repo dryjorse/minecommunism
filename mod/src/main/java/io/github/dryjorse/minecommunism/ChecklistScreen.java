@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** The menu of the colony: the building sites with their resources, the cloak, the sleep. */
-public class ChecklistScreen extends CraftScreen {
+public class ChecklistScreen extends FlagScreen {
     static final int STACK = 64;
     /** the big sections; the pages of Tab belong to the first */
     enum Section { BUILD("Стройка", Items.BRICKS), CAPE("Плащ", Items.WHITE_BANNER), SLEEP("Сон", Items.RED_BED);
@@ -55,7 +55,7 @@ public class ChecklistScreen extends CraftScreen {
         x0 = (width - w) / 2; y0 = (height - h) / 2;
     }
     @Override public boolean isPauseScreen() { return false; }
-    @Override public void removed() { blur(); store.closed(); }
+    @Override public void removed() { blur(); store.closed(); super.removed(); }
 
     /** for automatic screenshots */
     public void show(String build, double scrollTo) { section = Section.BUILD; tab = build == null ? Tab.MY : Tab.BUILDS; buildId = build == null ? "" : build; scroll = scrollTo; }
@@ -78,7 +78,7 @@ public class ChecklistScreen extends CraftScreen {
         scroll = Mth.clamp(scroll, 0, Math.max(0, contentH - (bottom - top)));
         int y = top + 8 - (int) scroll, end;
         if (s == null) end = waiting(x, y, cw);
-        else if (section == Section.CAPE) end = cloak(x, y, cw);
+        else if (section == Section.CAPE) end = drawing() ? flag(x, y, cw, bottom - top) : cloak(x, y, cw);
         else if (section == Section.SLEEP) end = sleep(x, y, cw);
         else if (tab == Tab.MY) end = my(x, y, cw);
         else if (tab == Tab.CRAFTS) end = crafts(x, y, cw);
@@ -101,6 +101,7 @@ public class ChecklistScreen extends CraftScreen {
     }
 
     @Override void toTop() { scroll = 0; }
+    @Override boolean flagPage() { return section == Section.CAPE; }
     @Override void leaveBuild(String id) { section = Section.BUILD; tab = Tab.BUILDS; buildId = id; scroll = 0; }
 
     private void index() {
@@ -181,7 +182,7 @@ public class ChecklistScreen extends CraftScreen {
         box(x, y, LOOK_W, LOOK_H, card, line);
         self(x + 1, y + 1, LOOK_W - 2, LOOK_H - 2);
         int ry = card(left, y, rw, line, y1 -> {
-            int yy = setting("Плащ колонии", "Флаг на спине рисует владелец колонии в ратуше.", on, true, left + 10, y1, rw - 20,
+            int yy = setting("Плащ колонии", "На спине флаг колонии, его рисует её владелец.", on, true, left + 10, y1, rw - 20,
                     () -> run("PATCH", "/api/me", Map.of("cape", on ? "" : mine.get(0).id), r -> on ? "Плащ снят" : "Плащ надет, его видят все", null));
             if (mine.size() < 2) return yy;
             text("Чей плащ носить:", left + 10, yy + 6, mut);
@@ -193,6 +194,13 @@ public class ChecklistScreen extends CraftScreen {
                 button(n, f.x, f.y, worn ? Look.GO : Look.PLAIN, !working && !worn, () -> run("PATCH", "/api/me", Map.of("cape", c.id), r -> "На вас плащ колонии «" + c.name + "»", null));
             }
             return f.y + BTN_H;
+        }) + 6;
+        for (Model.Colony c : mine) if (c.mine) ry = card(left, ry, rw, line, y1 -> {
+            String label = c.draw == null ? "Нарисовать" : "Изменить";
+            int bw = buttonWidth(label);
+            bold(fit(mine.size() < 2 ? "Флаг колонии" : "Флаг: " + c.name, rw - 28 - bw), left + 10, y1 + 3, ink);
+            button(label, left + rw - 10 - bw, y1, Look.GO, true, () -> draw(c));
+            return wrap(c.draw == null ? "Сейчас флаг из ратуши. Можно нарисовать свой по точкам, любыми цветами, или взять картинку из файла." : "Сейчас ваш рисунок.", left + 10, y1 + 18, rw - 20, mut) - 2;
         }) + 6;
         if (s.me.hood != null) ry = card(left, ry, rw, hood ? GOLD : line, y1 -> setting("Капюшон", !on ? "Работает только вместе с плащом." : Cape.wings() ? Cape.WINGS + "."
                         : "Инкогнито: над головой нет ника, на карте нет вашей метки, лицо в тени. Быстрая клавиша: " + MineCommunism.hoodKey() + ". В чате и в списке игроков ник остаётся.",
@@ -217,7 +225,7 @@ public class ChecklistScreen extends CraftScreen {
     }
 
     /** The player as others see them, slowly turning around. */
-    private void self(int x, int y, int w, int h) {
+    @Override void self(int x, int y, int w, int h) {
         var p = Minecraft.getInstance().player;
         if (dry || p == null) return;
         float turn = Util.getMillis() % 12000 / 12000f * 360, body = p.yBodyRot, bodyO = p.yBodyRotO, yaw = p.getYRot(), yawO = p.yRotO, pitch = p.getXRot(), pitchO = p.xRotO, head = p.yHeadRot, headO = p.yHeadRotO;
@@ -289,6 +297,48 @@ public class ChecklistScreen extends CraftScreen {
             rest -= v;
             if (v != i.gathered) store.setGathered(i, v);
         }
+    }
+
+    /** Who brings or makes a thing, as MineColonies stands now; null when nobody can tell. */
+    private static String who(Model.Way w) {
+        return switch (w.kind) {
+            case "stock" -> "Хватает на складе колонии";
+            case "craft" -> "Сделает колония: " + w.by;
+            case "part" -> w.by + ", принести: " + String.join(", ", w.lack);
+            case "gather" -> "Добывает колония: " + w.by;
+            case "rare" -> "Приносят игроки, изредка находит " + w.by;
+            default -> "Приносят только игроки";
+        };
+    }
+    /** The same for a narrow column. */
+    private static String brief(Model.Way w) {
+        return switch (w.kind) { case "stock" -> "есть на складе"; case "craft", "gather" -> w.by; case "part" -> w.by + " + " + String.join(", ", w.lack); default -> "игроки"; };
+    }
+    private int tone(Model.Way w) { return switch (w.kind) { case "stock", "craft", "gather" -> ok; case "part" -> mid; default -> call(); }; }
+    /** the colour of what waits for the players */
+    private int call() { return MineCommunism.DARK.get() ? 0xFFFF9E57 : 0xFFB3450B; }
+
+    /** What the players have to bring for the colony to do the rest by itself. */
+    private int ask(Model.Build b, int x, int y, int cw) {
+        if (b.ask == null || b.off) return y;
+        List<Model.Amount> list = b.ask;
+        big("Нужно от игроков", x, y, 1.2f, ink, false);
+        y += 13;
+        if (list.isEmpty()) return wrap("Ничего: вещи сделают мастерские, сырьё добывают рабочие. Помогите, если они не успевают.", x, y, cw, ok) + 6;
+        y = wrap("Остальное делают мастерские, а сырьё для них добывают рабочие. Помогите, если они не успевают.", x, y, cw, mut) + 3;
+        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, n = toggled.getOrDefault("ask:" + b.id, false) ? list.size() : Math.min(list.size(), cols * 3);
+        for (int k = 0; k < n; k++) {
+            if (k > 0 && k % cols == 0) y += 22;
+            Model.Amount a = list.get(k);
+            int ax = x + k % cols * (gw + 6);
+            box(ax, y, gw, 20, row, call());
+            icon(a.name, ax + 3, y + 2, 16);
+            textFit(a.name, ax + 23, y + 2, gw - 26, ink);
+            textFit(stacks(a.qty), ax + 23, y + 11, gw - 26, mut);
+        }
+        y += 24;
+        if (list.size() > cols * 3) y = fold("ask:" + b.id, n < list.size() ? "Ещё " + (list.size() - n) : "Свернуть", x, y, cw) + 3;
+        return y + 3;
     }
 
     private record Status(String label, int color) {}
@@ -392,7 +442,8 @@ public class ChecklistScreen extends CraftScreen {
         textFit(first.resource, tx, y + 4, x + cw - 14 - sw - tx, ink);
         Model.Build build = buildById.get(first.buildId);
         int stock = build == null || done ? 0 : build.inStock(first.resource);
-        textFit("нужно " + stacks(need) + (stock > 0 ? " · на складе колонии " + stock : ""), tx, y + 14, cw - 34, mut);
+        Model.Way way = build == null || done ? null : build.way(first.resource);
+        textFit("нужно " + stacks(need) + (stock > 0 ? " · на складе колонии " + stock : "") + (way == null || way.kind.equals("stock") ? "" : " · " + who(way)), tx, y + 14, cw - 34, way == null ? mut : tone(way));
         int cy = y + 25, cx = counter("t:" + first.id, have, Integer.MAX_VALUE, x + 7, cy, v -> setTogether(shares, v));
         String of = "/ " + need;
         text(of, cx + 4, cy + 4, mut);
@@ -492,6 +543,7 @@ public class ChecklistScreen extends CraftScreen {
         return card(x, y + BTN_H + 6, cw, line, y1 -> {
             int yy = buildHead(b, its, x, y1, cw) + 6;
             yy = craftLink(b, left(its) == 0, x + 10, yy, cw - 20) + (b.craft == null || b.craft.steps == null || b.craft.steps.isEmpty() ? 0 : 4);
+            yy = ask(b, x + 10, yy, cw - 20);
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
@@ -524,7 +576,7 @@ public class ChecklistScreen extends CraftScreen {
         text(r, x + cw - width(r), y + 2, ready == list.size() ? ok : mut);
         y += 14;
         boolean mark = !b.off && !b.led() && (manages(b) || b.members.contains(s.me.id));
-        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, gh = mark ? 66 : b.led() ? 58 : 48;
+        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, gh = (mark ? 66 : b.led() ? 58 : 48) + (b.ways == null || b.off ? 0 : 10);
         for (int k = 0; k < list.size(); k++) {
             if (k > 0 && k % cols == 0) y += gh + 6;
             goal(b, list.get(k), x + k % cols * (gw + 6), y, gw, gh, mark);
@@ -550,6 +602,8 @@ public class ChecklistScreen extends CraftScreen {
         text(n, x + 34, y + 17, done ? ok : mid);
         bar(x + 5, y + 32, gw - 10, 5, q.qty == 0 ? 0 : (double) made / q.qty);
         if (b.led()) textFit("У строителя: " + q.have + " из " + q.qty, x + 5, y + 48, gw - 10, q.have >= q.qty ? ok : mid);
+        Model.Way way = b.off || done || b.led() && q.have >= q.qty ? null : b.way(q.name);
+        if (way != null) textFit(who(way), x + 5, y + gh - 11, gw - 10, tone(way));
         if (b.led() && q.have >= q.qty) return;
         Model.Recipe r = s.recipes.stream().filter(z -> Names.key(z.name).equals(Names.key(q.name))).findFirst().orElse(null);
         if (r != null && r.out > 0) {
@@ -639,12 +693,15 @@ public class ChecklistScreen extends CraftScreen {
         segments(q.items, right - barW, y + 7, barW); right -= barW + 6;
         String parts = q.items.size() > 1 ? "×" + q.items.size() : "";
         int nx = x + 33, nw = right - nx - (parts.isEmpty() ? 0 : width(parts) + 4);
-        textFit(q.name, nx, y + 7, nw, ink);
+        Model.Way way = q.done || b.off ? null : b.way(q.name);
+        int ty = way == null ? y + 7 : y + 2;
+        textFit(q.name, nx, ty, nw, ink);
+        if (way != null) text(fit(width(who(way)) <= right - nx ? who(way) : brief(way), right - nx), nx, y + 11, tone(way));
         int nameW = Math.min(width(q.name), nw), stock = q.done ? 0 : b.inStock(q.name);
-        if (!parts.isEmpty()) text(parts, nx + nameW + 4, y + 7, mut);
+        if (!parts.isEmpty()) text(parts, nx + nameW + 4, ty, mut);
         String in = "склад " + stock;
-        if (stock > 0 && nameW + 6 + width(in) <= nw) text(in, nx + nw - width(in), y + 7, ok);
-        tip(x + 12, y, 18, 20, q.name + ": " + stacks(q.need) + (stock > 0 ? ". На складе колонии: " + stock : ""));
+        if (stock > 0 && nameW + 6 + width(in) <= nw) text(in, nx + nw - width(in), ty, ok);
+        tip(x + 12, y, right - x - 12, 20, q.name + ": " + stacks(q.need) + (stock > 0 ? ". На складе колонии: " + stock : "") + (way == null ? "" : ". " + who(way)));
         y += 21;
         if (open) for (Model.Item i : q.items) y = share(b, i, x, y, cw);
         return y;
@@ -719,10 +776,12 @@ public class ChecklistScreen extends CraftScreen {
     @Override public boolean mouseScrolled(double x, double y, double delta) { if (!super.mouseScrolled(x, y, delta)) scroll -= delta * 24; return true; }
     private boolean dragging;
     @Override public boolean mouseClicked(double x, double y, int button) {
+        if (press(x, y, button)) { dragging = false; return true; }
         dragging = button == 0 && x >= x0 + w - 8 && x < x0 + w && y > y0 + headH;
         return super.mouseClicked(x, y, button);
     }
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (drag(x, y)) return true;
         if (dragging) scrollTo(y);
         return dragging;
     }

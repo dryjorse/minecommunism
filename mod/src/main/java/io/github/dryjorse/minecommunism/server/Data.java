@@ -109,6 +109,8 @@ final class Data {
         Link link;
         /** orders ("id@x,y,z") whose builds were deleted by hand: they do not come back */
         List<String> skip;
+        /** the flag its owner has drawn, see {@link Capes#DRAWING} */
+        String drawing;
     }
 
     /** Fills in what an older or a hand-made file may lack. */

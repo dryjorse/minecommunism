@@ -44,6 +44,18 @@ public final class CapeRules {
         h.assertTrue(capes.worn(ann) == null, "taken off, but still worn");
         JsonObject all = capes.all(Map.of("a", "Ann", "b", "Bob", "c", "Cat", "x", "Stranger"));
         h.assertTrue(all.toString().equals("{\"b\":[[\"b\",1]]}"), all.toString());
+        String flag = java.util.Base64.getEncoder().encodeToString(new byte[Capes.DRAWING]);
+        capes.draw(bob, one.id, flag);
+        JsonObject more = new JsonObject();
+        capes.drawn(Map.of("a", "Ann", "b", "Bob", "x", "Stranger"), more);
+        h.assertTrue(more.getAsJsonObject("drawn").toString().equals("{\"b\":\"" + one.id + "\"}") && more.getAsJsonObject("drawings").size() == 1, "who wears the drawn flag");
+        for (String[] no : new String[][]{{"Ann", one.id, flag}, {"Bob", one.id, "AAAA"}, {"Bob", one.id, "?"}, {"Bob", "nothing", flag}})
+            try { capes.draw(core.byNick(no[0]), no[1], no[2]); h.fail("drew a flag: " + no[0]); } catch (Core.Refuse e) { /* as it should be */ }
+        String seen = new Routes(core, capes).state(ann).toString();
+        h.assertTrue(!seen.contains(flag), "the drawing goes to those who cannot change it");
+        h.assertTrue(new Routes(core, capes).state(bob).toString().contains(flag), "the owner does not get their drawing");
+        capes.draw(bob, one.id, "");
+        h.assertTrue(one.drawing == null, "the drawing is not taken back");
         capes.choose(ann, one.id);
         core.report("w|1", "Первая", "Bob", List.of("Bob"));
         h.assertTrue(capes.worn(ann) == two, "left the chosen colony");

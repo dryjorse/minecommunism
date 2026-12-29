@@ -9,6 +9,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraftforge.fml.ModList;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,8 @@ import java.util.Map;
 /** Whose flag a player wears on the back. The flag is the one drawn in the town hall of MineColonies. */
 final class Capes {
     private static final int MAX_LAYERS = 16;
+    /** bytes of a drawn flag: three for the cloak and for each of its 20 × 40 dots */
+    static final int DRAWING = 3 + 20 * 40 * 3;
     private static final boolean BACKPACKS = ModList.get().isLoaded("travelersbackpack");
 
     private final Core core;
@@ -58,6 +61,16 @@ final class Capes {
         u.noCape = null; u.cape = id;
     }
 
+    /** text: the flag in Base64; empty: back to the one from the town hall. */
+    void draw(User u, String id, String text) {
+        Colony c = core.colony(id);
+        if (c == null || c.link == null || !c.owner.equals(u.id)) throw new Core.Refuse(403, "Флаг рисует владелец колонии");
+        if (text.isEmpty()) { c.drawing = null; return; }
+        try { if (text.length() > 2 * DRAWING || Base64.getDecoder().decode(text).length != DRAWING) throw new IllegalArgumentException(); }
+        catch (IllegalArgumentException e) { throw new Core.Refuse(400, "Это не флаг"); }
+        c.drawing = text;
+    }
+
     void hood(User u, boolean on) {
         if (on && worn(u) == null) throw new Core.Refuse(400, choice(u).isEmpty() ? "Капюшон есть только у плаща колонии, а вы пока не в колонии" : "Сначала наденьте плащ");
         u.hood = on ? true : null;
@@ -70,6 +83,10 @@ final class Capes {
         for (Colony c : choice(u)) {
             JsonObject o = new JsonObject();
             o.addProperty("id", c.id); o.addProperty("name", c.name);
+            if (c.owner.equals(u.id)) {
+                o.addProperty("mine", true); o.add("flag", flags.get(c.link.key));
+                if (c.drawing != null) o.addProperty("draw", c.drawing);
+            }
             all.add(o);
         }
         me.add("capes", all);
@@ -91,6 +108,13 @@ final class Capes {
         JsonArray a = new JsonArray();
         players.forEach((id, nick) -> { if (hooded(core.byNick(nick))) a.add(id); });
         return a;
+    }
+
+    /** Drawn flags: who wears which, and each of them once. Apart from the others: an older game knows only those. */
+    void drawn(Map<String, String> players, JsonObject into) {
+        JsonObject who = new JsonObject(), all = new JsonObject();
+        players.forEach((id, nick) -> { Colony c = worn(core.byNick(nick)); if (c != null && c.drawing != null) { who.addProperty(id, c.id); all.addProperty(c.id, c.drawing); } });
+        into.add("drawn", who); into.add("drawings", all);
     }
 
     /** players: id in the game → nick. The answer: id → flag, only for those who wear one. */

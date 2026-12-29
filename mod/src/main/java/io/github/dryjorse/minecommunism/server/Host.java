@@ -74,6 +74,8 @@ public final class Host {
     private long told;
     private int ticks;
     private boolean broken, warned, racksBroken;
+    /** null: no MineColonies, or a version that cannot be read */
+    private Workers workers;
 
     private Host(MinecraftServer server) throws IOException {
         this.server = server;
@@ -87,6 +89,7 @@ public final class Host {
         core.layouts = r -> recipes.layout(r, server.overworld());
         colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, capes, new Follow(core, CALM_MS), titles, recipes) : null;
         chunks = colonies == null ? null : new Chunks(server);
+        workers = colonies == null ? null : new Workers(core, titles);
         if (!titles.ready()) MineCommunism.LOG.info("The checklist waits for Russian names: they come from the game of the first operator with the mod who joins");
     }
 
@@ -103,6 +106,7 @@ public final class Host {
         ticks++;
         if (ticks % 40 == 0 && colonies != null && !broken) look(ticks % 80 == 0, ticks % 400 == 0);
         if (ticks % 40 == 20 && colonies != null && !racksBroken) racks();
+        if (ticks % 200 == 30 && workers != null) hands();
         if (chunks != null) hold();
         if (ticks % 10 == 5) nights();
         if (ticks % 10 == 7) capes();
@@ -117,7 +121,7 @@ public final class Host {
         Map<String, String> here = new TreeMap<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) here.put(p.getUUID().toString(), p.getGameProfile().getName());
         JsonObject now = new JsonObject();
-        now.add("capes", capes.all(here)); now.add("packs", capes.packs(here));
+        now.add("capes", capes.all(here)); now.add("packs", capes.packs(here)); capes.drawn(here, now);
         // wings take the place of the cloak, and nobody hides without it
         for (ServerPlayer p : server.getPlayerList().getPlayers()) if (p.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ElytraItem) here.remove(p.getUUID().toString());
         now.add("hoods", capes.hoods(here));
@@ -149,6 +153,12 @@ public final class Host {
             if (!warned) MineCommunism.LOG.error("Cannot read colonies from MineColonies", e);
             warned = true;
         }
+    }
+
+    /** What the workers do themselves, for the players to see. */
+    private void hands() {
+        try { workers.look(); }
+        catch (RuntimeException | LinkageError e) { workers = null; core.hands = Map.of(); core.d.v++; MineCommunism.LOG.error("Cannot tell what the workshops of MineColonies make", e); }
     }
 
     /** Colonies whose owner or officer is here go on working without anyone near. */

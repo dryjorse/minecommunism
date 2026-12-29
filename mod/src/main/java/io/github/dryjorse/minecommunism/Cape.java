@@ -61,7 +61,38 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     public static Set<UUID> hoods = Set.of();
     private static int visit;
 
-    static void forget() { visit++; worn = new HashMap<>(); packs = Set.of(); hoods = Set.of(); }
+    /** flags drawn by the owners: by the text they came as, and who wears which */
+    private static final Map<String, Flag.Picture> pictures = new HashMap<>();
+    private static Map<UUID, Flag.Picture> drawn = Map.of();
+    /** what the player is drawing now: they see it on their own cloak */
+    private static Flag trialFlag; private static Flag.Picture trial;
+
+    static void trial(Flag f) { trialFlag = f; if (f == null) return; if (trial == null) trial = new Flag.Picture(f); else trial.set(f); }
+    static boolean trying() { return trialFlag != null; }
+    static Flag.Picture trialPicture() { return trying() ? trial : null; }
+    private static boolean trying(AbstractClientPlayer p) { return trying() && p == Minecraft.getInstance().player; }
+
+    /** drawn: player → colony, drawings: colony → its flag */
+    public static void draw(JsonObject who, JsonObject drawings) {
+        Map<UUID, Flag.Picture> next = new HashMap<>();
+        Set<String> used = new HashSet<>();
+        for (var e : who.entrySet()) {
+            JsonElement text = drawings.get(e.getValue().getAsString());
+            if (text == null) continue;
+            Flag.Picture p = pictures.get(text.getAsString());
+            if (p == null) {
+                Flag f = Flag.of(text.getAsString());
+                if (f == null) continue;
+                pictures.put(text.getAsString(), p = new Flag.Picture(f));
+            }
+            used.add(text.getAsString());
+            next.put(UUID.fromString(e.getKey()), p);
+        }
+        drawn = next;
+        pictures.entrySet().removeIf(e -> { if (used.contains(e.getKey())) return false; e.getValue().free(); return true; });
+    }
+
+    static void forget() { visit++; worn = new HashMap<>(); packs = Set.of(); hoods = Set.of(); draw(new JsonObject(), new JsonObject()); trial(null); FlagScreen.forget(); }
     /** Asks the server; from then on it also tells about every change. */
     static void fetch() {
         if (!Api.present()) return;
@@ -69,6 +100,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         Api.ask("GET", "/api/capes", null).thenAccept(o -> Minecraft.getInstance().execute(() -> { if (at != visit) return;
             accept(o.getAsJsonObject("capes"));
             packs = ids(o, "packs"); hoods = ids(o, "hoods");
+            draw(o.has("drawn") ? o.getAsJsonObject("drawn") : new JsonObject(), o.has("drawings") ? o.getAsJsonObject("drawings") : new JsonObject());
         }));
     }
     private static Set<UUID> ids(JsonObject o, String name) {
@@ -142,7 +174,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     }
 
     private static boolean seen(AbstractClientPlayer p) {
-        if (!worn.containsKey(p.getUUID()) || p.isInvisible() || p.isSpectator() || p.isSleeping()) return false;
+        if (!worn.containsKey(p.getUUID()) && !trying(p) || p.isInvisible() || p.isSpectator() || p.isSleeping()) return false;
         if (p.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ElytraItem) return false;
         if (backpack != null && packs.contains(p.getUUID()) && !hoods.contains(p.getUUID())) try { return !(boolean) backpack.invoke(null, p); }
         catch (ReflectiveOperationException x) { backpack = null; MineCommunism.LOG.warn("Cannot tell who wears a backpack", x); }
@@ -193,7 +225,8 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
 
     @Override public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer p, float limb, float limbAmount, float partial, float age, float yaw, float pitch) {
         if (!seen(p)) return;
-        List<Pair<Holder<BannerPattern>, DyeColor>> flag = worn.get(p.getUUID());
+        List<Pair<Holder<BannerPattern>, DyeColor>> flag = worn.getOrDefault(p.getUUID(), List.of());
+        Flag.Picture own = trying(p) ? trial : drawn.get(p.getUUID());
         shape(p, partial, age);
 
         pose.pushPose();
@@ -215,17 +248,21 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             facing[r][c] = flat || Math.abs(look) < slant ? 0 : look < 0 ? 1 : -1;
         }
 
-        float[] ground = flag.get(0).getSecond().getTextureDiffuseColors();
+        float[] ground = own != null ? own.ground : flag.get(0).getSecond().getTextureDiffuseColors();
         pen.to(ModelBakery.BANNER_BASE.buffer(buffers, RenderType::entitySolid));
         pen.colour(ground, 1); cloth(pen, out, 1, step);
         pen.colour(ground, 0.6f); cloth(pen, in, -1, step); edges(pen, step);
         pen.colour(GOLD, 1); pen.box(bx - 1.3f, by - 0.9f, bz - 0.55f, bx + 1.3f, by + 0.9f, bz + 0.4f);
-        for (int i = 1; i < flag.size(); i++) {
+        if (own != null) {
+            pen.to(buffers.getBuffer(RenderType.entityNoOutline(own.id)));
+            pen.colour(PLAIN, 1);
+            picture(pen, step);
+        } else for (int i = 1; i < flag.size(); i++) {
             var key = flag.get(i).getFirst().unwrapKey();
             if (key.isEmpty()) continue;
             pen.to(Sheets.getBannerMaterial(key.get()).buffer(buffers, RenderType::entityNoOutline));
             pen.colour(flag.get(i).getSecond().getTextureDiffuseColors(), 1);
-            for (int r = FLAG_TOP; r < FLAG_END; r += step) for (int c = MID - FLAG; c < MID + FLAG; c += step) if (facing[r][c] >= 0) pen.patch(out, normal, shade, r, c, step, 1, true);
+            picture(pen, step);
         }
         pose.popPose();
         if (hoods.contains(p.getUUID())) {
@@ -234,6 +271,11 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             hood(new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0)), buffers, ground, p.getItemBySlot(EquipmentSlot.HEAD).isEmpty() ? 0 : 0.8f);
             pose.popPose();
         }
+    }
+
+    private static final float[] PLAIN = {1, 1, 1};
+    private void picture(Pen pen, int step) {
+        for (int r = FLAG_TOP; r < FLAG_END; r += step) for (int c = MID - FLAG; c < MID + FLAG; c += step) if (facing[r][c] >= 0) pen.patch(out, normal, shade, r, c, step, 1, true);
     }
 
     // ---------- the hood: arches from the rim over the face to the seam at the back; the lower ends stay at the neck while the head turns
@@ -245,6 +287,8 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
 
     private void hood(Pen pen, MultiBufferSource buffers, float[] ground, float helmet) {
         ModelPart head = getParentModel().head;
+        // after sleep, for one, the game's head may be whole turns away from the body: the head itself looks the same, a part of the turn does not
+        float headTurn = Mth.wrapDegrees(head.yRot * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD, headUp = Mth.wrapDegrees(head.xRot * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
         for (int a = 0; a <= ARCHES; a++) for (int c = 0; c <= BENDS; c++) {
             float half = ARCH[a][1] * (1 + helmet * 0.16f), top = ARCH[a][2] - helmet, z = ARCH[a][0] * (1 + helmet * 0.13f), mid = Math.min(-3.6f, top + half);
             float u = 2f * c / BENDS - 1, x, y, low = 0;
@@ -255,7 +299,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                 low = (Math.abs(u) - 0.5f) * 2;
                 x = Math.signum(u) * half * (1 - 0.14f * low * low); y = Mth.lerp(low, mid, 0.9f); z *= 1 - (z < 0 ? 0.34f : 0.42f) * low * low;
             }
-            float with = 1 - 0.75f * low * low, up = head.xRot * with, turn = head.yRot * with;
+            float with = 1 - 0.75f * low * low, up = headUp * with, turn = headTurn * with;
             float y1 = y * Mth.cos(up) - z * Mth.sin(up), z1 = y * Mth.sin(up) + z * Mth.cos(up);
             float[] o = hoodOut[a][c];
             o[0] = head.x + x * Mth.cos(turn) + z1 * Mth.sin(turn); o[1] = head.y + y1; o[2] = head.z - x * Mth.sin(turn) + z1 * Mth.cos(turn);
