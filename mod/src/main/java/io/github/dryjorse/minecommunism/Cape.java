@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
+import net.minecraft.client.renderer.entity.layers.CustomHeadLayer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.resources.model.ModelBakery;
@@ -24,6 +25,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ElytraItem;
@@ -167,7 +169,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         } catch (ReflectiveOperationException | LinkageError x) { MineCommunism.LOG.warn("Cannot tell who wears a backpack: {}", x.toString()); }
     }
     static void before(RenderPlayerEvent.Pre e) {
-        if (backpack != null && covered.add(e.getRenderer())) cover(e.getRenderer());
+        if (covered.add(e.getRenderer())) cover(e.getRenderer());
         // the game makes every part visible again before each player
         if (cloak == null || !(e.getEntity() instanceof AbstractClientPlayer p) || !seen(p)) return;
         try { ((ModelPart) cloak.get(e.getRenderer().getModel())).visible = false; } catch (IllegalAccessException x) { cloak = null; }
@@ -181,20 +183,24 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         return true;
     }
 
+    public static boolean cloaked(LivingEntity e) { return e instanceof AbstractClientPlayer p && seen(p); }
+    public static boolean hooded(LivingEntity e) { return cloaked(e) && hoods.contains(e.getUUID()); }
+
     private static final Set<Object> covered = Collections.newSetFromMap(new WeakHashMap<>());
-    /** The backpack is drawn by its own mod; under a cape it is left out. */
+    /** The backpack is drawn by its own mod; under a cape it is left out. So is a pumpkin or a skull under a hood. */
     @SuppressWarnings({"unchecked", "rawtypes"}) private static void cover(PlayerRenderer r) {
         try {
             List<RenderLayer> layers = (List<RenderLayer>) ObfuscationReflectionHelper.findField(LivingEntityRenderer.class, "f_115291_").get(r);
             for (int i = 0; i < layers.size(); i++) {
                 RenderLayer theirs = layers.get(i);
-                if (theirs.getClass().getName().startsWith("com.tiviacz.travelersbackpack.")) layers.set(i, new RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>>(r) {
+                boolean onHead = theirs instanceof CustomHeadLayer;
+                if (onHead || theirs.getClass().getName().startsWith("com.tiviacz.travelersbackpack.")) layers.set(i, new RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>>(r) {
                     @Override public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer p, float limb, float limbAmount, float partial, float age, float yaw, float pitch) {
-                        if (!seen(p)) theirs.render(pose, buffers, light, p, limb, limbAmount, partial, age, yaw, pitch);
+                        if (onHead ? !hooded(p) : !seen(p)) theirs.render(pose, buffers, light, p, limb, limbAmount, partial, age, yaw, pitch);
                     }
                 });
             }
-        } catch (ReflectiveOperationException | RuntimeException x) { MineCommunism.LOG.warn("Backpacks stay visible under capes: {}", x.toString()); }
+        } catch (ReflectiveOperationException | RuntimeException x) { MineCommunism.LOG.warn("Backpacks stay visible under capes, and what is on the head under hoods: {}", x.toString()); }
     }
 
     /** Under a cloak nobody swings their arms widely: most of what walking adds to them is taken back. A blow or a drawn bow stays as it is. */
@@ -234,7 +240,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         pose.scale(1 / 16f, 1 / 16f, 1 / 16f);
         Pen pen = new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0));
         float[] left = out[1][0], right = out[1][COLS];
-        float bx = (left[0] + right[0]) / 2, by = left[1] + 1.1f, bz = Math.min(left[2], right[2]);
+        float bx = (left[0] + right[0]) / 2, by = left[1] + 2.1f, bz = Math.min(left[2], right[2]);
         // far away nobody sees every fold
         int step = p.distanceToSqr(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition()) > FAR * FAR ? 2 : 1;
         pen.place(out, step, true); pen.place(in, step, true); pen.place(normal, step, false);
@@ -268,7 +274,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         if (hoods.contains(p.getUUID())) {
             pose.pushPose();
             pose.scale(1 / 16f, 1 / 16f, 1 / 16f);
-            hood(new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0)), buffers, ground, p.getItemBySlot(EquipmentSlot.HEAD).isEmpty() ? 0 : 0.8f);
+            hood(new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0)), buffers, ground);
             pose.popPose();
         }
     }
@@ -285,12 +291,12 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
     private static final float[][] ARCH = {{-6f, 5f, -9.3f}, {-4.6f, 5.5f, -9.9f}, {-1f, 5.8f, -10.2f}, {2.6f, 5.8f, -10.1f}, {5f, 5.4f, -9.8f}, {6.7f, 4.3f, -8.8f}, {8f, 2.6f, -7.4f}, {8.6f, 1.1f, -6.3f}, {8.7f, 0, -5.6f}};
     private final float[][][] hoodOut = new float[ARCHES + 1][BENDS + 1][3], hoodIn = new float[ARCHES + 1][BENDS + 1][3], hoodWay = new float[ARCHES + 1][BENDS + 1][3];
 
-    private void hood(Pen pen, MultiBufferSource buffers, float[] ground, float helmet) {
+    private void hood(Pen pen, MultiBufferSource buffers, float[] ground) {
         ModelPart head = getParentModel().head;
         // after sleep, for one, the game's head may be whole turns away from the body: the head itself looks the same, a part of the turn does not
         float headTurn = Mth.wrapDegrees(head.yRot * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD, headUp = Mth.wrapDegrees(head.xRot * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
         for (int a = 0; a <= ARCHES; a++) for (int c = 0; c <= BENDS; c++) {
-            float half = ARCH[a][1] * (1 + helmet * 0.16f), top = ARCH[a][2] - helmet, z = ARCH[a][0] * (1 + helmet * 0.13f), mid = Math.min(-3.6f, top + half);
+            float half = ARCH[a][1], top = ARCH[a][2], z = ARCH[a][0], mid = Math.min(-3.6f, top + half);
             float u = 2f * c / BENDS - 1, x, y, low = 0;
             if (Math.abs(u) <= 0.5f) {
                 float w = u * Mth.PI, s = Mth.sin(w), k = Mth.cos(w), q = (float) Math.pow(Math.pow(Math.abs(s), 3.4) + Math.pow(Math.abs(k), 3.4), -1 / 3.4);
@@ -325,9 +331,9 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         for (int c = 0; c < BENDS; c++) pen.sides(hoodOut[0][c], hoodIn[0][c], hoodIn[0][c + 1], hoodOut[0][c + 1], front);
 
         // the face is in the shade
-        float side = 4.8f * (1 + helmet * 0.16f), z = -5.1f - helmet * 0.6f, up = head.xRot, turn = head.yRot;
-        float[][] f = {{-side * 0.7f, -9 - helmet, z}, {side * 0.7f, -9 - helmet, z}, {side, -7 - helmet, z}, {-side, -7 - helmet, z},
-                {-side, -7 - helmet, z}, {side, -7 - helmet, z}, {side * 0.9f, 0, z}, {-side * 0.9f, 0, z}};
+        float side = 4.8f, z = -5.1f, up = head.xRot, turn = head.yRot;
+        float[][] f = {{-side * 0.7f, -9, z}, {side * 0.7f, -9, z}, {side, -7, z}, {-side, -7, z},
+                {-side, -7, z}, {side, -7, z}, {side * 0.9f, 0, z}, {-side * 0.9f, 0, z}};
         for (float[] o : f) {
             float y1 = o[1] * Mth.cos(up) - o[2] * Mth.sin(up), z1 = o[1] * Mth.sin(up) + o[2] * Mth.cos(up), x = o[0];
             o[0] = head.x + x * Mth.cos(turn) + z1 * Mth.sin(turn); o[1] = head.y + y1; o[2] = head.z - x * Mth.sin(turn) + z1 * Mth.cos(turn);
@@ -374,8 +380,8 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
      * game's own cape does, arms and legs push the cloth from inside, and a raised arm throws its side open.
      */
     private void shape(AbstractClientPlayer p, float partial, float age) {
-        // how much thicker the armour makes everything; without it there are still the sleeves of the skin
-        float chest = p.getItemBySlot(EquipmentSlot.CHEST).isEmpty() ? 0.25f : 1.05f, legs = !p.getItemBySlot(EquipmentSlot.FEET).isEmpty() ? 1.05f : p.getItemBySlot(EquipmentSlot.LEGS).isEmpty() ? 0.25f : 0.55f;
+        // how much thicker than the body things are: the arms have only the sleeves of the skin, their armour is left out; the breastplate, the leggings and the boots stay
+        float sleeve = 0.25f, torso = p.getItemBySlot(EquipmentSlot.CHEST).isEmpty() ? 0.25f : 0.85f, thigh = p.getItemBySlot(EquipmentSlot.LEGS).isEmpty() ? 0.25f : 0.55f, boot = p.getItemBySlot(EquipmentSlot.FEET).isEmpty() ? thigh : 1.05f;
         double dx = Mth.lerp(partial, p.xCloakO, p.xCloak) - Mth.lerp(partial, p.xo, p.getX());
         double dy = Mth.lerp(partial, p.yCloakO, p.yCloak) - Mth.lerp(partial, p.yo, p.getY());
         double dz = Mth.lerp(partial, p.zCloakO, p.zCloak) - Mth.lerp(partial, p.zo, p.getZ());
@@ -390,8 +396,8 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         PlayerModel<AbstractClientPlayer> m = getParentModel();
         limbs[0].of(m.rightArm, m.body); limbs[1].of(m.leftArm, m.body); limbs[2].of(m.rightLeg, m.body); limbs[3].of(m.leftLeg, m.body);
         float arm0 = slim ? -2 : -3;
-        limbs[0].corners(m.rightArm, m.body, arm0, 1, chest); limbs[1].corners(m.leftArm, m.body, -1, -arm0, chest);
-        float w = (slim ? 7.9f : 8.8f) + chest;
+        limbs[0].corners(m.rightArm, m.body, arm0, 1, sleeve); limbs[1].corners(m.leftArm, m.body, -1, -arm0, sleeve);
+        float w = (slim ? 7.9f : 8.8f) + sleeve;
 
         for (int c = 0; c <= COLS; c++) {
             int k = c - MID, sign = k < 0 ? -1 : 1, n = Math.abs(k); // negative x is the player's right
@@ -399,7 +405,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             float open = Math.max(arm.raised(), riding ? 0.75f : Mth.clamp(back - 0.25f, 0, 1) * 0.1f);
             // over the back one shoulder passes into the other
             float mix = Mth.clamp((k + FLAG) / (2f * FLAG), 0, 1), top = Math.max(-3.4f, Mth.lerp(mix, limbs[0].top, limbs[1].top)) - 0.6f;
-            float front = Math.max(3.3f + chest, 1.5f - arm.front), rear = Math.max(3.3f + chest, 0.9f + Mth.lerp(mix, limbs[0].rear, limbs[1].rear));
+            float front = Math.max(3.3f + sleeve, 1.5f - arm.front), rear = Math.max(3.3f + sleeve, 0.9f + Mth.lerp(mix, limbs[0].rear, limbs[1].rear));
             float px = 0, py = 0, pz = 0, ox = 0, oz = 0, behind = 0;
             for (int r = 0; r <= ROWS; r++) {
                 float s = Math.max(0, r - 1) / (float) (ROWS - 1);
@@ -418,7 +424,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                     float nx = x / a * Math.abs(x / a), nz = z / b * Math.abs(z / b), len = Mth.sqrt(nx * nx + nz * nz);
                     ox = nx / len; oz = nz / len; behind = (1 + oz) / 2;
                     if (r <= 1) { px = x; pz = z; // between the shoulders the cloth lies low, or it would cut into a helmet
-                        py = Math.min(Mth.lerp(r == 0 ? smooth(4, 7, n) : smooth(2, 4, n), -chest - 0.15f, top), -0.55f) - (r == 0 ? 0.15f : 0); }
+                        py = Math.min(Mth.lerp(r == 0 ? smooth(4, 7, n) : smooth(2, 4, n), -sleeve - 0.15f, top), -0.55f) - (r == 0 ? 0.15f : 0); }
                     else { px += x - ringX[c]; pz += z - ringZ[c]; }
                     ringX[c] = x; ringZ[c] = z;
                 }
@@ -435,8 +441,8 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                 float x = px, z = pz;
                 if (n == MID && r > 0) x += sign * 1.7f * s * (1 - open); else if (n == MID - 1) x += sign * 0.7f * s * (1 - open);
                 float free = z, freeX = x, tight = 0;
-                if (r > 1 && py < 13 && Math.abs(x) < 6) { // the body itself
-                    float want = (oz < 0 ? -1 : 1) * (2.6f + chest);
+                if (r > 1 && py < 15.5f && Math.abs(x) < 6) { // the body itself
+                    float want = (oz < 0 ? -1 : 1) * (2.6f + torso);
                     if (oz < 0 ? want < z : want > z) { tight = smooth(6, 4.2f, Math.abs(x)); z = Mth.lerp(tight, z, want); }
                 }
                 for (int i = 0; i < 4 && r > 1; i++) {
@@ -445,11 +451,11 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                     float along = (py - l.y) / l.dy;
                     if (along < -2 || along > 15) continue;
                     float cx = l.x + l.dx * along + (i == 0 ? -1 : i == 1 ? 1 : 0), cz = l.z + l.dz * along, near = smooth(4.8f, 2.4f, Math.abs(x - cx)) * (1 - l.raised()) * smooth(15, 11.5f, along);
-                    float half = 2 + (i < 2 ? chest : legs), want = cz + (oz < 0 ? -1 : 1) * (half + 0.6f);
+                    float legs = Mth.lerp(smooth(4, 7, along), thigh, boot), half = 2 + (i < 2 ? sleeve : legs), want = cz + (oz < 0 ? -1 : 1) * (half + 0.6f);
                     if (oz < 0 ? want < z : want > z) { z = Mth.lerp(near, z, want); tight = Math.max(tight, near); }
                     // and to the side
                     if (Math.abs(ox) < 0.35f || (i % 2 == 0) != (k < 0)) continue;
-                    float wide = cx + sign * ((slim && i < 2 ? 1.5f : 2) + (i < 2 ? chest : legs) + 0.6f), close = smooth(half + 2.2f, half, Math.abs(z - cz)) * (1 - l.raised()) * smooth(15, 11.5f, along);
+                    float wide = cx + sign * ((slim && i < 2 ? 1.5f : 2) + (i < 2 ? sleeve : legs) + 0.6f), close = smooth(half + 2.2f, half, Math.abs(z - cz)) * (1 - l.raised()) * smooth(15, 11.5f, along);
                     if (wide * sign > x * sign) { x = Mth.lerp(close, x, wide); tight = Math.max(tight, close); }
                 }
                 // folds, deeper towards the hem
