@@ -240,7 +240,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         pose.scale(1 / 16f, 1 / 16f, 1 / 16f);
         Pen pen = new Pen(pose.last().pose(), pose.last().normal(), light, LivingEntityRenderer.getOverlayCoords(p, 0));
         float[] left = out[1][0], right = out[1][COLS];
-        float bx = (left[0] + right[0]) / 2, by = left[1] + 2.1f, bz = Math.min(left[2], right[2]);
+        float bx = (left[0] + right[0]) / 2, by = left[1] + (p.isCrouching() ? 2.1f : 1), bz = Math.min(left[2], right[2]);
         // far away nobody sees every fold
         int step = p.distanceToSqr(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition()) > FAR * FAR ? 2 : 1;
         pen.place(out, step, true); pen.place(in, step, true); pen.place(normal, step, false);
@@ -319,28 +319,34 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
         pen.place(hoodOut, 1, true); pen.place(hoodIn, 1, true); pen.place(hoodWay, 1, false);
         pen.to(ModelBakery.BANNER_BASE.buffer(buffers, RenderType::entitySolid));
         for (int side = 1; side >= -1; side -= 2) {
-            pen.colour(ground, side > 0 ? 1 : 0.45f);
+            pen.colour(ground, side > 0 ? 1 : 0.62f);
             float[][][] at = side > 0 ? hoodOut : hoodIn;
             for (int a = 0; a < ARCHES; a++) for (int c = 0; c < BENDS; c++) for (int i = 0; i < 4; i++) {
                 int j = side > 0 ? i : 3 - i, r = a + j / 2, k = c + (j == 1 || j == 2 ? 1 : 0);
-                pen.point(at[r][k], Mth.lerp(k / (float) BENDS, 3 / 64f, 19 / 64f), Mth.lerp(r / (float) ARCHES, 3 / 64f, 39 / 64f), hoodWay[r][k], side, r == 0 ? 0.86f : 1);
+                pen.point(at[r][k], Mth.lerp(k / (float) BENDS, 3 / 64f, 19 / 64f), Mth.lerp(r / (float) ARCHES, 3 / 64f, 39 / 64f), hoodWay[r][k], side, side < 0 ? Math.max(0.4f, 1 - 0.22f * r) : r == 0 ? 0.86f : 1); // deeper inside it is darker
             }
         }
         pen.colour(ground, 0.8f);
         Vector3f front = pen.turned(0, 0, -1);
         for (int c = 0; c < BENDS; c++) pen.sides(hoodOut[0][c], hoodIn[0][c], hoodIn[0][c + 1], hoodOut[0][c + 1], front);
 
-        // the face is in the shade
-        float side = 4.8f, z = -5.1f, up = head.xRot, turn = head.yRot;
-        float[][] f = {{-side * 0.7f, -9, z}, {side * 0.7f, -9, z}, {side, -7, z}, {-side, -7, z},
-                {-side, -7, z}, {side, -7, z}, {side * 0.9f, 0, z}, {-side * 0.9f, 0, z}};
-        for (float[] o : f) {
-            float y1 = o[1] * Mth.cos(up) - o[2] * Mth.sin(up), z1 = o[1] * Mth.sin(up) + o[2] * Mth.cos(up), x = o[0];
+        // the face is in the shade: deep under the edge of the hood, almost none at the chin
+        float up = head.xRot, turn = head.yRot;
+        for (int r = 0; r <= VEIL; r++) for (int c = 0; c <= VEIL; c++) {
+            float down = r / (float) VEIL, across = 2f * c / VEIL - 1, x = across * 4.55f, y = Mth.lerp(down, -8.55f, 0.55f), z = -4.65f;
+            float y1 = y * Mth.cos(up) - z * Mth.sin(up), z1 = y * Mth.sin(up) + z * Mth.cos(up);
+            float[] o = veil[r][c];
             o[0] = head.x + x * Mth.cos(turn) + z1 * Mth.sin(turn); o[1] = head.y + y1; o[2] = head.z - x * Mth.sin(turn) + z1 * Mth.cos(turn);
+            o[3] = Math.min(0.72f, 0.08f + 0.56f * smooth(0.95f, 0.05f, down) + 0.3f * across * across * across * across) * smooth(1, 0.8f, down);
         }
+        pen.place(veil, 1, true);
         pen.to(buffers.getBuffer(RenderType.entityTranslucent(SHADE)));
-        pen.shadow(f, front, 0.8f);
+        for (int r = 0; r < VEIL; r++) for (int c = 0; c < VEIL; c++) {
+            pen.dark(veil[r][c], front); pen.dark(veil[r][c + 1], front); pen.dark(veil[r + 1][c + 1], front); pen.dark(veil[r + 1][c], front);
+        }
     }
+    private static final int VEIL = 10;
+    private final float[][][] veil = new float[VEIL + 1][VEIL + 1][4];
     private static final ResourceLocation SHADE = new ResourceLocation("textures/misc/white.png");
 
     /** An arm or a leg as the body sees it: where it begins and where it points. */
@@ -406,7 +412,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             // over the back one shoulder passes into the other
             float mix = Mth.clamp((k + FLAG) / (2f * FLAG), 0, 1), top = Math.max(-3.4f, Mth.lerp(mix, limbs[0].top, limbs[1].top)) - 0.6f;
             float front = Math.max(3.3f + sleeve, 1.5f - arm.front), rear = Math.max(3.3f + sleeve, 0.9f + Mth.lerp(mix, limbs[0].rear, limbs[1].rear));
-            float px = 0, py = 0, pz = 0, ox = 0, oz = 0, behind = 0;
+            float px = 0, py = 0, pz = 0, ox = 0, oz = 0, behind = 0, dip = 0;
             for (int r = 0; r <= ROWS; r++) {
                 float s = Math.max(0, r - 1) / (float) (ROWS - 1);
                 if (r <= 1 || open > 0) { // the ring this column hangs from; an open side slips off to the back below the shoulder
@@ -424,7 +430,10 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                     float nx = x / a * Math.abs(x / a), nz = z / b * Math.abs(z / b), len = Mth.sqrt(nx * nx + nz * nz);
                     ox = nx / len; oz = nz / len; behind = (1 + oz) / 2;
                     if (r <= 1) { px = x; pz = z; // between the shoulders the cloth lies low, or it would cut into a helmet
-                        py = Math.min(Mth.lerp(r == 0 ? smooth(4, 7, n) : smooth(2, 4, n), -sleeve - 0.15f, top), -0.55f) - (r == 0 ? 0.15f : 0); }
+                        float chin = low ? 0 : smooth(5.8f, 4.5f, Math.abs(x)) * smooth(-1.5f, -3, z); // in front it passes under the chin, or it would come out of the mouth
+                        if (r == 0) pz = Mth.lerp(chin, z, -3.95f);
+                        py = Math.min(Mth.lerp(r == 0 ? smooth(4, 7, n) : smooth(2, 4, n), -sleeve - 0.15f, top), -0.55f) - (r == 0 ? 0.15f : 0);
+                        dip = chin * ((r == 0 ? 0.05f : 0.3f) - py); }
                     else { px += x - ringX[c]; pz += z - ringZ[c]; }
                     ringX[c] = x; ringZ[c] = z;
                 }
@@ -464,7 +473,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
                 float fold = r == 0 ? 0 : (0.15f + 0.85f * s) * wave * (n <= FLAG ? 0.6f : 1);
                 if (fold < 0) fold *= 1 - tight; // no fold goes into what presses from inside
                 float[] o = out[r][c];
-                o[0] = freeX + ox * fold; o[1] = py; o[2] = free + oz * fold;
+                o[0] = freeX + ox * fold; o[1] = py + (r <= 1 ? dip : r == 2 ? dip * 0.4f : 0); o[2] = free + oz * fold;
                 push[r] = z - free; pushX[r] = x - freeX;
             }
             // what presses from inside is felt a little above and below too, or the flag would break there
@@ -538,12 +547,7 @@ public final class Cape extends RenderLayer<AbstractClientPlayer, PlayerModel<Ab
             point(at[r][a], ua, vr, normal[r][a], facing, shade[r][a]); point(at[r][b], ub, vr, normal[r][b], facing, shade[r][b]);
             point(at[d][b], ub, vd, normal[d][b], facing, shade[d][b]); point(at[d][a], ua, vd, normal[d][a], facing, shade[d][a]);
         }
-        void shadow(float[][] f, Vector3f n, float dark) {
-            for (float[] p : f) { // this kind of surface is seen from both sides anyway
-                at.transformPosition(p[0], p[1], p[2], tmp);
-                to.vertex(tmp.x, tmp.y, tmp.z, 0, 0, 0, dark, 0.5f, 0.5f, overlay, light, n.x, n.y, n.z);
-            }
-        }
+        void dark(float[] p, Vector3f n) { to.vertex(p[0], p[1], p[2], 0, 0, 0, p[3], 0.5f, 0.5f, overlay, light, n.x, n.y, n.z); }
         void sides(float[] p, float[] q, float[] s, float[] t, Vector3f n) { placed(p, q, s, t, n); placed(t, s, q, p, n); }
         void placed(float[] p, float[] q, float[] s, float[] t, Vector3f n) {
             put(p[0], p[1], p[2], 2 / 64f, 2 / 64f, n.x, n.y, n.z); put(q[0], q[1], q[2], 5 / 64f, 2 / 64f, n.x, n.y, n.z);
