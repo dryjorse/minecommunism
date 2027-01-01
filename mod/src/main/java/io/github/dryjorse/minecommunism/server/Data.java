@@ -78,6 +78,8 @@ final class Data {
         String craftRoots = "[]";
         /** key of a thing → its step of crafting is made */
         Map<String, Mark> steps;
+        /** key of a thing → how the players chose to make it here instead of the common recipe. With `game`: not chosen, only needed for a chosen one. Never changed in place. */
+        Map<String, Recipe> picks;
         Game game;
         boolean isOff() { return Boolean.TRUE.equals(off); }
         boolean isOwn() { return Boolean.TRUE.equals(own); }
@@ -111,6 +113,8 @@ final class Data {
         List<String> skip;
         /** the flag its owner has drawn, see {@link Capes#DRAWING} */
         String drawing;
+        /** the last choices of whoever manages its builds: new builds start with them, see {@link Build#picks} */
+        Map<String, Recipe> picks;
     }
 
     /** Fills in what an older or a hand-made file may lack. */

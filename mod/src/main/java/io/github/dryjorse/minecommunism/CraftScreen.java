@@ -27,6 +27,85 @@ abstract class CraftScreen extends ManageScreen {
     }
     abstract void toTop();
 
+    // ---------- a thing that can be made in several ways
+
+    /** the build and the thing whose ways are shown, "" when none */
+    private static String choosingOf = "", thing = "";
+    private static List<Model.Variant> variants = List.of();
+
+    boolean choosing() {
+        if (!choosingOf.equals(buildId)) choosingOf = "";
+        return !choosingOf.isEmpty();
+    }
+    boolean chooses(Model.Build b) { return !b.off && (manages(b) || b.members.contains(s.me.id)); }
+
+    void openVariants(Model.Build b, String name) {
+        run("GET", "/api/builds/" + b.id + "/variants", Map.of("name", name), r -> null, r -> {
+            if (r.variants == null || !b.id.equals(buildId)) return;
+            variants = r.variants; thing = name; choosingOf = b.id; toTop();
+        });
+    }
+
+    int choose(Model.Build b, int x, int y, int cw) {
+        button("← Назад", x, y, Look.GHOST, true, () -> { choosingOf = ""; toTop(); });
+        y += BTN_H + 6;
+        long need = variants.get(0).need;
+        y = card(x, y, cw, line, y1 -> {
+            slot(thing, "", x + 10, y1, 28);
+            int yy = wrapBig(thing, x + 46, y1 + 2, cw - 56) + 2;
+            text("Нужно " + ChecklistScreen.stacks(need), x + 46, yy, mut);
+            yy = Math.max(yy + 12, y1 + 32);
+            return wrap(manages(b) && !b.own && !b.colonyId.isEmpty() ? "Выбор запомнится для этой постройки и для новых построек колонии." : "Выбор запомнится для этой постройки.", x + 10, yy, cw - 20, mut);
+        }) + 6;
+        for (Model.Variant v : variants) y = variant(b, v, x, y, cw) + 6;
+        return y;
+    }
+
+    private int variant(Model.Build b, Model.Variant v, int x, int y, int cw) {
+        Model.Step st = new Model.Step();
+        st.name = thing; st.out = Math.max(1, v.out); st.made = st.out; st.from = v.from; st.layout = v.layout;
+        String at = v.layout == null || v.layout.at == null ? "" : v.layout.at;
+        return card(x, y, cw, v.now ? ok : v.easy ? GOLD : line, y1 -> {
+            int cx = x + 10, iw = cw - 20, yy = y1;
+            String act = v.now ? "✔ Делаем так" : "Выбрать";
+            int aw = v.now ? width(act) : buttonWidth(act);
+            if (v.now) text(act, cx + iw - aw, yy + 4, ok);
+            else button(act, cx + iw - aw, yy, v.easy ? Look.GO : Look.PLAIN, !working && v.busy.isEmpty(), () -> take(b, v));
+            int tx = cx;
+            if (v.easy) { text("Проще всего", tx, yy + 4, mid); tx += width("Проще всего") + 6; }
+            textFit((v.easy ? "· " : "") + place(at), tx, yy + 4, cx + iw - aw - 6 - tx, mut);
+            yy += BTN_H + 5;
+            int rw = recipeWidth(st, at, Math.min(iw, 180)), from = yy;
+            boolean beside = iw - rw - 14 >= 130;
+            int end = recipe(st, at, st.out, cx, yy, Math.min(iw, 180)), lx = beside ? cx + rw + 14 : cx, lw = beside ? iw - rw - 14 : iw;
+            yy = beside ? from : end + 6;
+            text("Добыть:", lx, yy, mut);
+            yy += 11;
+            for (Model.Raw a : v.raw) {
+                int has = have(a.name);
+                rect(lx, yy, lw, 20, row);
+                icon(a.name, lx + 2, yy + 2, 16);
+                String num = ChecklistScreen.stacks(a.qty);
+                text(num, lx + lw - 4 - width(num), yy + 2, has + a.stock >= a.qty ? ok : ink);
+                textFit(a.name, lx + 22, yy + 2, lw - 32 - width(num), ink);
+                List<String> more = new ArrayList<>();
+                if (has > 0) more.add("у вас " + has);
+                if (a.stock > 0) more.add("на складе " + a.stock);
+                if (a.way != null) more.add(ChecklistScreen.who(a.way));
+                textFit(String.join(" · ", more), lx + 22, yy + 11, lw - 26, a.way != null && a.way.kind.equals("gather") ? ok : mut);
+                yy += 22;
+            }
+            yy = Math.max(yy, end + 4);
+            if (!v.busy.isEmpty()) yy = wrap("Нынешнее сырьё добывает " + v.busy + ". Сменить рецепт может владелец постройки.", cx, yy, iw, mid) + 2;
+            else if (!v.loses.isEmpty()) yy = wrap("Уже собранное станет не нужно: " + v.loses.stream().map(a -> a.name + " " + a.qty).collect(java.util.stream.Collectors.joining(", ")) + ".", cx, yy, iw, mid) + 2;
+            return yy - 2;
+        });
+    }
+    private void take(Model.Build b, Model.Variant v) {
+        run("POST", "/api/builds/" + b.id + "/variants", Map.of("name", thing, "id", v.id), r -> thing + ": сырьё пересчитано", r -> { choosingOf = ""; toTop(); });
+    }
+    private static String place(String at) { return switch (at) { case "table" -> "Верстак"; case "furnace" -> "Печь"; case "stonecutter" -> "Камнерез"; case "cutter" -> "Резак архитектора"; default -> "Рецепт из списка"; }; }
+
     /** need: how many are still to be made for the steps that are left. by: who made it, null when nobody said. */
     private record Stage(Model.Step step, long need, int have, boolean done, String by) {
         boolean ready() { return !done && have >= need; }
@@ -141,7 +220,7 @@ abstract class CraftScreen extends ManageScreen {
             String no = "Шаг " + (n + 1) + " из " + all.size();
             text(no, cx + 21, yy + 4, mut);
             button("›", cx + 26 + width(no), yy, 16, Look.PLAIN, n < all.size() - 1, () -> chosen = Names.key(all.get(n + 1).step.name));
-            String where = switch (at) { case "table" -> "Верстак"; case "furnace" -> "Печь"; case "stonecutter" -> "Камнерез"; case "cutter" -> "Резак архитектора"; default -> "Рецепт из списка"; };
+            String where = place(at);
             int ww = width(where) + 26, wx = cx + iw - ww;
             box(wx, yy - 1, ww, 18, soft, line);
             icon(block(switch (at) { case "table" -> "crafting_table"; case "furnace" -> "furnace"; case "stonecutter" -> "stonecutter"; case "cutter" -> "domum_ornamentum:architectscutter"; default -> "knowledge_book"; }), wx + 2, yy, 16);
@@ -157,6 +236,7 @@ abstract class CraftScreen extends ManageScreen {
             yy = recipe(st, at, out, cx, yy, iw);
             if (may && beside) button(act, cx + iw - aw, (from + yy - BTN_H) / 2, q.done ? Look.GHOST : q.ready() ? Look.GO : Look.PLAIN, !working, () -> mark(b, st, !q.done));
             yy += 6;
+            if (st.variants > 1 && !q.done && chooses(b)) { button("Сделать из другого", cx, yy, Look.PLAIN, !working, () -> openVariants(b, st.name)); yy += BTN_H + 5; }
             String much = times + " " + ChecklistScreen.plural(times, "раз", "раза", "раз") + " по " + out + " = " + ChecklistScreen.stacks(times * out);
             yy = wrap((q.done || q.ready() ? "Всего: " : q.have > 0 ? "Осталось: " : "Сделать: ") + much, cx, yy, iw, ink) + 3;
 

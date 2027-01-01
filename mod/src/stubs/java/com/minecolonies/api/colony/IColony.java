@@ -9,6 +9,7 @@ import net.minecraft.world.level.Level;
 
 public interface IColony {
     int getID();
+    int getDay();
     String getName();
     net.minecraft.core.BlockPos getCenter();
     ResourceKey<Level> getDimension();

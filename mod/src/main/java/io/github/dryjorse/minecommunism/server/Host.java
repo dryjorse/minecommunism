@@ -97,6 +97,8 @@ public final class Host {
         routes = new Routes(core, capes);
         GameRecipes recipes = new GameRecipes(core, titles);
         core.layouts = r -> recipes.layout(r, server.overworld());
+        core.choices.source = (name, have) -> recipes.variants(name, have, server.overworld());
+        core.choices.helper = (colony, name) -> workers == null ? null : workers.helper(colony, name);
         colonies = ModList.get().isLoaded("minecolonies") ? new MineColonies(core, capes, new Follow(core, CALM_MS), titles, recipes) : null;
         chunks = colonies == null ? null : new Chunks(server);
         borders = colonies == null ? null : new Borders(server, core);

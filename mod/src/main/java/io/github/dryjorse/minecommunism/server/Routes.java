@@ -95,6 +95,7 @@ final class Routes {
             if (!core.canSee(u, b)) continue;
             ids.add(b.id);
             for (Goal g : b.goals) things.add(g.name);
+            if (b.picks != null) for (Recipe r : b.picks.values()) { things.add(r.name); for (Data.Amount a : r.from) things.add(a.name); }
             builds.add(build(b));
         }
         List<Share> items = d.items.stream().filter(i -> ids.contains(i.buildId)).toList();
@@ -125,7 +126,7 @@ final class Routes {
         JsonArray colonies = new JsonArray();
         for (Colony c : d.colonies) {
             JsonObject o = Core.GSON.toJsonTree(c).getAsJsonObject();
-            o.remove("link"); o.remove("skip"); o.remove("drawing");
+            o.remove("link"); o.remove("skip"); o.remove("drawing"); o.remove("picks");
             if (core.inGame(c)) o.addProperty("linked", true);
             colonies.add(o);
         }
@@ -142,7 +143,7 @@ final class Routes {
     }
 
     private JsonObject build(Build b) {
-        Crafting.Result craft = core.breakdown(Core.demand(b.goals));
+        Crafting.Result craft = core.breakdown(b, Core.demand(b.goals));
         JsonObject o = Core.GSON.toJsonTree(b).getAsJsonObject();
         o.remove("craftRoots"); o.remove("game");
         JsonArray goals = o.getAsJsonArray("goals");
@@ -150,7 +151,7 @@ final class Routes {
         for (int k = 0; k < b.goals.size(); k++) {
             Goal g = b.goals.get(k);
             shown.add(key(g.name));
-            boolean raw = !core.hasRecipe(key(g.name));
+            boolean raw = !core.hasRecipe(b, key(g.name));
             if (raw || b.game != null) goals.get(k).getAsJsonObject().addProperty("made", Math.min(g.qty, g.have + (raw ? Core.got(core.shares(b, key(g.name))) : g.ready)));
         }
         if (b.game != null) {
@@ -168,8 +169,12 @@ final class Routes {
         JsonObject c = Core.GSON.toJsonTree(craft).getAsJsonObject();
         c.addProperty("stale", !Core.signature(craft.roots()).equals(b.craftRoots));
         for (int k = 0; k < craft.steps().size(); k++) {
-            Crafting.Layout l = core.layout(craft.steps().get(k).name());
-            if (l != null) c.getAsJsonArray("steps").get(k).getAsJsonObject().add("layout", Core.GSON.toJsonTree(l));
+            String name = craft.steps().get(k).name();
+            JsonObject step = c.getAsJsonArray("steps").get(k).getAsJsonObject();
+            Crafting.Layout l = core.layout(b, name);
+            if (l != null) step.add("layout", Core.GSON.toJsonTree(l));
+            List<Choices.Option> options = b.isOff() ? List.of() : core.choices.list(b, name);
+            if (options.size() > 1) { step.addProperty("variants", options.size()); step.addProperty("swap", options.stream().skip(1).allMatch(Choices.Option::swap)); }
         }
         o.add("craft", c);
         Hands hands = core.hands.get(b.id);
@@ -195,7 +200,7 @@ final class Routes {
         String[] p = new String[5];
         String[] parts = path.replaceFirst("^/api/", "").split("/");
         System.arraycopy(parts, 0, p, 0, Math.min(parts.length, 5));
-        if (!(m.equals("GET") && p[0].equals("state"))) { act(u, m, p, b, more); core.save(); }
+        if (!(m.equals("GET") && p[0].equals("state"))) { act(u, m, p, b, more); if (!m.equals("GET")) core.save(); }
         JsonObject s = state(u);
         for (var e : more.entrySet()) s.add(e.getKey(), e.getValue());
         return s;
@@ -293,6 +298,7 @@ final class Routes {
         n.colonyId = c == null ? "" : c.id;
         n.members = new ArrayList<>(own ? List.of(u.id) : c == null ? core.d.users.stream().map(x -> x.id).toList() : c.members);
         if (own) { n.own = true; n.author = u.id; }
+        if (c != null) n.picks = c.picks;
         if (b.has("items")) core.applyList(n, list(b.get("items")), false);
         core.d.builds.add(n);
         more.addProperty("created", n.id);
@@ -313,7 +319,7 @@ final class Routes {
             if (bl.isOff()) throw new Refuse(409, OFF);
             if (bl.led()) throw new Refuse(409, GAME);
             Goal g = goal(bl, p[3]);
-            if (!core.hasRecipe(key(g.name))) throw new Refuse(400, "Эту вещь отмечают ниже, в таблице сырья");
+            if (!core.hasRecipe(bl, key(g.name))) throw new Refuse(400, "Эту вещь отмечают ниже, в таблице сырья");
             Integer made = number(b, "made");
             if (made == null) throw new Refuse(400, NUMBER);
             g.made = Math.min(made, g.qty);
@@ -325,7 +331,15 @@ final class Routes {
             core.mark(bl, u, raw(b, "name"), yes(b, "done"));
             return;
         }
-        if (!core.canManage(u, bl)) throw new Refuse(403, MANAGE);
+        if (what.equals("variants")) {
+            if (m.equals("GET")) { more.add("variants", Core.GSON.toJsonTree(core.choices.tell(u, bl, raw(b, "name")))); return; }
+            if (!m.equals("POST")) throw unknown();
+            if (bl.isOff()) throw new Refuse(409, "Постройка неактивна");
+            more.addProperty("undo", core.choices.choose(u, bl, raw(b, "name"), raw(b, "id")));
+            return;
+        }
+        Core.Snap back = m.equals("POST") && what.equals("undo") ? core.undos.get(raw(b, "token")) : null;
+        if (!core.canManage(u, bl) && (back == null || !u.id.equals(back.by))) throw new Refuse(403, MANAGE);
         if (bl.led() && (what.equals("goals") || what.equals("import"))) throw new Refuse(409, GAME);
         if (what.equals("goals")) { goals(m, p[3], bl, b, more); return; }
         switch (m + " " + what) {
@@ -380,7 +394,7 @@ final class Routes {
                     recipes(with(recipe(its.get(0).resource, b, null), null), more);
                     return;
                 }
-                if (!core.hasRecipe(k)) throw new Refuse(400, "У этой вещи нет рецепта");
+                if (!core.hasRecipe(bl, k)) throw new Refuse(400, "У этой вещи нет рецепта");
                 recount(bl, more);
             }
             case "POST recalc" -> recount(bl, more);
@@ -402,7 +416,7 @@ final class Routes {
         if (c != null && bl.members.isEmpty()) bl.members = new ArrayList<>(c.members);
     }
     private void recount(Build bl, JsonObject more) {
-        core.checkGoals(bl.goals);
+        core.checkGoals(bl, bl.goals);
         Core.Snap s = core.snapshot(bl);
         core.sync(bl, "");
         more.addProperty("undo", core.undoable(bl, s, true));
@@ -432,11 +446,11 @@ final class Routes {
             y.qty = qty; y.name = core.canon(name);
             next.add(y);
         }
-        core.checkGoals(next);
+        core.checkGoals(bl, next);
         Core.Snap s = core.snapshot(bl);
         if (!gone) { // a raw thing renamed keeps its shares, unless other things use them too
             String from = key(g.name), to = key(name);
-            if (!from.equals(to) && !core.hasRecipe(from) && !core.hasRecipe(to) && core.shares(bl, to).isEmpty() && Core.needed(core.shares(bl, from)) == g.qty)
+            if (!from.equals(to) && !core.hasRecipe(bl, from) && !core.hasRecipe(bl, to) && core.shares(bl, to).isEmpty() && Core.needed(core.shares(bl, from)) == g.qty)
                 for (Share i : core.shares(bl, from)) i.resource = core.canon(name);
         }
         bl.goals = next;

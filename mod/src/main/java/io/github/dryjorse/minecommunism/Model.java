@@ -12,6 +12,8 @@ public final class Model {
         /** only in the answer to an action */
         public String undo, created;
         public int assigned, freed;
+        /** the ways to make a thing, only in the answer to that question */
+        public List<Variant> variants;
         public Me me;
         public List<Build> builds;
         public List<Item> items;
@@ -51,7 +53,12 @@ public final class Model {
     }
 
     /** qty: needed; made: what comes out, by `out` at a time */
-    public static class Step { public String name; public long qty, made; public int out; public List<Amount> from; public Layout layout; }
+    public static class Step { public String name; public long qty, made; public int out; public List<Amount> from; public Layout layout;
+        /** how many ways to make it differ in what is to be gathered, 0 when there is no choice; swap: only in the kind of wood or stone */ public int variants; public boolean swap; }
+
+    /** A way to make a thing. from: of one craft; need: how many of the thing are needed; loses: gathered things of no use then; busy: who gathers what would change, "" when the player may choose. */
+    public static class Variant { public String id, busy; public int out; public List<Amount> from, loses; public Layout layout; public boolean now, easy; public long need; public List<Raw> raw; }
+    public static class Raw extends Amount { public int stock; public Way way; }
 
     /** at: table, stonecutter, furnace, cutter. cells: names row by row, "" is empty; may have none. */
     public static class Layout { public String at; public int width; public List<String> cells; }
@@ -83,6 +90,8 @@ public final class Model {
         /** key of a thing → its step of crafting is made */
         public Map<String, Mark> steps;
         public Game game;
+        /** key of a thing → the way chosen for this build instead of the common recipe; null when nothing was chosen */
+        public Map<String, Recipe> picks;
         /** key of a thing → how many are in the warehouse of its colony; null when nobody has looked */
         public Map<String, Integer> stock;
 

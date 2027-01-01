@@ -81,6 +81,7 @@ public final class Quiet {
             @SuppressWarnings("unchecked") EntityType<? extends Mob> pirate = (EntityType<? extends Mob>) net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(new net.minecraft.resources.ResourceLocation("minecolonies:pirate"));
             Entity raider = put(w, pirate, home, MobSpawnType.EVENT);
             Entity lone = put(w, pirate, wild, MobSpawnType.EVENT); // MineColonies itself takes away a raider without its raid
+            for (Entity e : new Entity[]{raider, lone}) e.getClass().getMethod("setColony", IColony.class).invoke(e, c); // without one it may crash the game when it looks at its chunk
             for (BlockPos b : new BlockPos[]{edge, wild}) { // the game holds a raid only in a village: a bell somebody has taken
                 w.setBlockAndUpdate(b.offset(2, 0, 2), Blocks.BELL.defaultBlockState());
                 w.getPoiManager().take(t -> true, (t, p) -> true, b.offset(2, 0, 2), 3);

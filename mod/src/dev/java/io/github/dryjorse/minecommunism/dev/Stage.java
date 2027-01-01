@@ -108,6 +108,14 @@ public final class Stage {
                 Object token = call(call(call(Class.forName("com.minecolonies.api.colony.IColonyManager"), "getInstance"), "getRecipeManager"), "checkOrAddRecipe", r);
                 call(call(shop, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.AbstractCraftingBuildingModule"), (java.util.function.Predicate<Object>) m -> true), "addRecipeToList", token, false);
             }
+            case "cuts" -> { // "cuts oak_log 300 -spruce_sapling": the hut placed last has brought this much today; with a minus: the sapling is forbidden
+                for (String x : a) if (x.startsWith("-")) {
+                    Object list = call(shop, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.ItemListModule"), (java.util.function.Predicate<Object>) m -> true);
+                    call(list, "addItem", Class.forName("com.minecolonies.api.crafting.ItemStorage").getConstructor(net.minecraft.world.item.ItemStack.class).newInstance(new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(new net.minecraft.resources.ResourceLocation(x.substring(1))))));
+                }
+                Object st = call(call(shop, "getModule", Class.forName("com.minecolonies.core.colony.buildings.modules.BuildingStatisticsModule"), (java.util.function.Predicate<Object>) m -> true), "getBuildingStatisticsManager");
+                call(st, "incrementBy", "item_obtained;block.minecraft." + a[0], Integer.parseInt(a[1]), call(founded, "getDay"));
+            }
             case "order" -> { // "order 3": the hut is taken for a second-level one and ordered up to the third
                 if (a.length > 0 && a[0].matches("\\d")) call(hut, "setBuildingLevel", Integer.parseInt(a[0]) - 1);
                 call(hut, "requestUpgrade", player, hutPos); MineCommunism.LOG.info("[shots] orders {}", call(call(founded, "getWorkManager"), "getWorkOrders")); }

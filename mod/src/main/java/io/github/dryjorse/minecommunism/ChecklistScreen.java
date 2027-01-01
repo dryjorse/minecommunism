@@ -86,7 +86,7 @@ public class ChecklistScreen extends FlagScreen {
         else if (tab == Tab.PLAYERS) end = players(x, y, cw);
         else {
             Model.Build b = buildById.get(buildId);
-            end = b == null ? builds(x, y, cw) : crafting() ? craft(b, x, y, cw, top, bottom) : build(b, x, y, cw);
+            end = b == null ? builds(x, y, cw) : choosing() ? choose(b, x, y, cw) : crafting() ? craft(b, x, y, cw, top, bottom) : build(b, x, y, cw);
         }
         contentH = end + 8 - y + 8;
         unclip();
@@ -319,12 +319,12 @@ public class ChecklistScreen extends FlagScreen {
     }
 
     /** Who brings or makes a thing, as MineColonies stands now; null when nobody can tell. */
-    private static String who(Model.Way w) {
+    static String who(Model.Way w) {
         return switch (w.kind) {
             case "stock" -> "Хватает на складе колонии";
             case "craft" -> "Сделает колония: " + w.by;
             case "part" -> w.by + ", принести: " + String.join(", ", w.lack);
-            case "gather" -> "Добывает колония: " + w.by;
+            case "gather" -> "Добывает: " + w.by;
             case "rare" -> "Приносят игроки, изредка находит " + w.by;
             default -> "Приносят только игроки";
         };
@@ -357,6 +357,31 @@ public class ChecklistScreen extends FlagScreen {
         }
         y += 24;
         if (list.size() > cols * 3) y = fold("ask:" + b.id, n < list.size() ? "Ещё " + (list.size() - n) : "Свернуть", x, y, cw) + 3;
+        return y + 3;
+    }
+
+    /** Things of this build that can be made in several ways. */
+    private int choices(Model.Build b, int x, int y, int cw) {
+        if (!chooses(b) || b.craft == null || b.craft.steps == null) return y;
+        List<Model.Step> list = b.craft.steps.stream().filter(q -> q.variants > 1).sorted(Comparator.comparing(q -> q.swap)).toList();
+        if (list.isEmpty()) return y;
+        big("Из чего делать", x, y, 1.2f, ink, false);
+        y = wrap("Эти вещи делают по-разному. Нажмите и выберите, что проще добыть.", x, y + 13, cw, mut) + 3;
+        int cols = Math.max(1, (cw + 6) / 136), gw = (cw - 6 * (cols - 1)) / cols, n = toggled.getOrDefault("choose:" + b.id, false) ? list.size() : Math.min(list.size(), cols * 2);
+        for (int k = 0; k < n; k++) {
+            if (k > 0 && k % cols == 0) y += 22;
+            Model.Step q = list.get(k);
+            int ax = x + k % cols * (gw + 6);
+            boolean picked = b.picks != null && b.picks.containsKey(Names.key(q.name)) && !b.picks.get(Names.key(q.name)).game;
+            box(ax, y, gw, 20, over(ax, y, gw, 20) ? soft : row, picked ? ok : GOLD);
+            icon(q.name, ax + 3, y + 2, 16);
+            textFit(q.name, ax + 23, y + 2, gw - 34, ink);
+            textFit((picked ? "выбрано: " : "сейчас: ") + q.from.stream().map(a -> a.name).collect(java.util.stream.Collectors.joining(" + ")), ax + 23, y + 11, gw - 34, picked ? ok : mut);
+            text("›", ax + gw - 8, y + 6, ink);
+            hit(ax, y, gw, 20, "Выбор: " + q.name, () -> { click(); openVariants(b, q.name); });
+        }
+        y += 24;
+        if (list.size() > cols * 2) y = fold("choose:" + b.id, n < list.size() ? "Ещё " + (list.size() - n) : "Свернуть", x, y, cw) + 3;
         return y + 3;
     }
 
@@ -563,6 +588,7 @@ public class ChecklistScreen extends FlagScreen {
             int yy = buildHead(b, its, x, y1, cw) + 6;
             yy = craftLink(b, left(its) == 0, x + 10, yy, cw - 20) + (b.craft == null || b.craft.steps == null || b.craft.steps.isEmpty() ? 0 : 4);
             yy = ask(b, x + 10, yy, cw - 20);
+            yy = choices(b, x + 10, yy, cw - 20);
             if (!b.goals.isEmpty()) yy = goals(b, x + 10, yy, cw - 20) + 6;
             yy = members(b, x + 10, yy, cw - 20) + 6;
             if (!b.goals.isEmpty() && !its.isEmpty()) { big("Сырьё для добычи", x + 10, yy, 1.2f, ink, false); yy += 14; }
@@ -624,7 +650,8 @@ public class ChecklistScreen extends FlagScreen {
         Model.Way way = b.off || done || b.led() && q.have >= q.qty ? null : b.way(q.name);
         if (way != null) textFit(who(way), x + 5, y + gh - 11, gw - 10, tone(way));
         if (b.led() && q.have >= q.qty) return;
-        Model.Recipe r = s.recipes.stream().filter(z -> Names.key(z.name).equals(Names.key(q.name))).findFirst().orElse(null);
+        Model.Recipe picked = b.picks == null ? null : b.picks.get(Names.key(q.name));
+        Model.Recipe r = picked != null ? picked : s.recipes.stream().filter(z -> Names.key(z.name).equals(Names.key(q.name))).findFirst().orElse(null);
         if (r != null && r.out > 0) {
             int crafts = (q.qty - q.have + r.out - 1) / r.out;
             StringBuilder t = new StringBuilder();

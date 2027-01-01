@@ -4,6 +4,7 @@ import com.ldtteam.domumornamentum.recipe.architectscutter.ArchitectsCutterRecip
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -166,6 +167,39 @@ final class GameRecipes {
         return List.copyOf(out.values());
     }
 
+    private static final int MAX_VARIANTS = 16;
+    /** Every way to make the thing, the simplest first, each with the recipes `have` lacks for it; null while there are no names. */
+    List<Choices.Option> variants(String name, Map<String, Data.Recipe> have, Level now) {
+        if (!titles.ready()) return null;
+        load(now);
+        Item made = titles.find(name);
+        if (made == null || gathered(made)) return List.of();
+        Set<Item> above = new HashSet<>(Set.of(made));
+        record Found(Way way, List<Item> parts) {}
+        List<Found> plain = new ArrayList<>(), swapped = new ArrayList<>();
+        for (Way w : ways.getOrDefault(made, List.of())) { List<Item> parts = pick(w, made, above, null); if (parts != null) plain.add(new Found(w, parts)); }
+        plain.sort((a, b) -> compare(made, a.way, a.parts, b.way, b.parts));
+        // the same with other planks, other stone…
+        for (Found f : plain) for (Item x : f.way.slots.stream().max(java.util.Comparator.comparingInt(a -> a.length)).orElseThrow()) {
+            if (path(x).startsWith("stripped_") || f.parts.contains(x)) continue;
+            List<Item> parts = pick(f.way, made, above, x);
+            if (parts != null) swapped.add(new Found(f.way, parts));
+        }
+        int own = plain.size();
+        plain.addAll(swapped);
+        List<Choices.Option> out = new ArrayList<>();
+        for (int k = 0; k < plain.size() && out.size() < MAX_VARIANTS; k++) {
+            Found f = plain.get(k);
+            Map<String, Data.Recipe> one = new HashMap<>(), more = new LinkedHashMap<>();
+            add(one, name, f.way.out, f.parts);
+            if (one.isEmpty()) continue;
+            Set<Item> done = new HashSet<>();
+            for (Item x : f.parts) expand(x, have, more, done, new HashSet<>(above));
+            out.add(new Choices.Option(one.values().iterator().next(), List.copyOf(more.values()), k >= own));
+        }
+        return out;
+    }
+
     private void add(Map<String, Data.Recipe> out, String name, int count, List<Item> from) {
         Map<String, Integer> sum = new LinkedHashMap<>();
         for (Item i : from) sum.merge(titles.of(i), 1, Integer::sum);
@@ -188,7 +222,7 @@ final class GameRecipes {
             List<Item> best = null;
             Way way = null;
             for (Way w : gathered(i) ? List.<Way>of() : ways.getOrDefault(i, List.of())) {
-                List<Item> parts = pick(w, i, above);
+                List<Item> parts = pick(w, i, above, null);
                 if (parts != null && (way == null || compare(i, w, parts, way, best) < 0)) { way = w; best = parts; }
             }
             if (way != null) { add(out, name, way.out, best); next.addAll(new HashSet<>(best)); }
@@ -197,17 +231,51 @@ final class GameRecipes {
         above.remove(i);
     }
 
+    /** «red_bed» → «bed», or null for a thing without a colour. Dyes are left out: mixing them is how they are made. */
+    private static String uncoloured(Item i) {
+        String p = path(i);
+        for (DyeColor c : DyeColor.values()) if (p.startsWith(c.getName() + "_")) { String rest = p.substring(c.getName().length() + 1); return rest.equals("dye") ? null : rest; }
+        return null;
+    }
+    /** One is the other in another colour: a white bed can be dyed out of a red one, but nobody makes it so. Wool is, out of the white wool of sheep. */
+    private static boolean repainted(Item made, Item from) { String base = uncoloured(made); return base != null && made != from && base.equals(uncoloured(from)) && !gathered(from); }
+
+    private Object mended, mendedNames;
+
+    /** Before 0.14.4 coloured things were made out of the same things of other colours. Such recipes give way to proper ones. */
+    void mend(Follow follow, Level now) {
+        if (!titles.ready() || mended == core.d.recipes && mendedNames == titles.edition()) return;
+        List<Data.Recipe> good = new ArrayList<>(), bad = new ArrayList<>();
+        for (Data.Recipe r : core.d.recipes) (Boolean.TRUE.equals(r.game) && repainted(r) ? bad : good).add(r);
+        if (!bad.isEmpty()) {
+            Set<String> used = new HashSet<>();
+            for (Data.Build b : core.d.builds) for (Data.Goal g : b.goals) used.add(Crafting.key(g.name));
+            for (Data.Recipe r : good) for (Data.Amount a : r.from) used.add(Crafting.key(a.name));
+            List<Data.Recipe> lost = bad.stream().filter(r -> used.contains(Crafting.key(r.name))).toList();
+            core.undos.values().removeIf(u -> u.recipes != null);
+            core.d.recipes = good;
+            follow.learn(forThings(lost.stream().map(r -> new ItemStack(titles.find(r.name))).toList(), now), lost.stream().map(r -> r.name).toList());
+            core.syncOutdated();
+            core.save();
+        }
+        mended = core.d.recipes; mendedNames = titles.edition();
+    }
+    private boolean repainted(Data.Recipe r) {
+        Item made = titles.find(r.name);
+        return made != null && r.from.stream().map(a -> titles.find(a.name)).anyMatch(i -> i != null && repainted(made, i));
+    }
+
     private static boolean gathered(Item i) { return "minecraft".equals(BuiltInRegistries.ITEM.getKey(i).getNamespace()) && GATHERED.contains(path(i)); }
 
-    /** What to put in: of the things that fit a slot, one the checklist knows, then the first. Null when this way is no use. */
-    private List<Item> pick(Way w, Item made, Set<Item> above) {
+    /** What to put in: of the things that fit a slot, `rather`, one the checklist knows, then the first. Null when this way is no use. */
+    private List<Item> pick(Way w, Item made, Set<Item> above, Item rather) {
         List<Item> out = new ArrayList<>();
         for (Item[] fit : w.slots) {
             Item best = null;
             for (Item i : fit) {
-                if (above.contains(i)) continue;
-                if (titles.isKnown(i)) { best = i; break; }
-                if (best == null) best = i;
+                if (above.contains(i) || repainted(made, i)) continue;
+                if (i == rather) { best = i; break; }
+                if (best == null || !titles.isKnown(best) && titles.isKnown(i)) best = i;
             }
             if (best == null) return null;
             out.add(best);

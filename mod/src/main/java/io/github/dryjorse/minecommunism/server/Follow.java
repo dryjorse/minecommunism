@@ -93,14 +93,15 @@ final class Follow {
             g.ready = Math.max(0, Math.min(left, old.ready - Math.max(0, Math.min(was, low.getOrDefault("g:" + g.id, was)) - left)));
             g.made = g.ready;
         }
-        core.checkGoals(goals);
-        b.goals = goals;
+        // nothing new: the shares stay as they are, and what was just done to them can still be taken back
+        boolean same = told(goals).equals(told(b.goals)) && !core.outdated(b);
+        if (!same) { core.checkGoals(b, goals); b.goals = goals; }
         Map<String, Integer> want = new HashMap<>();
-        for (Qty r : core.breakdown(Core.demand(goals)).roots()) want.put(key(r.name()), (int) r.qty());
+        for (Qty r : core.breakdown(b, Core.demand(goals)).roots()) want.put(key(r.name()), (int) r.qty());
         Map<String, List<Share>> mine = new HashMap<>();
-        for (Share i : core.itemsOf(b)) mine.computeIfAbsent(key(i.resource), k -> new ArrayList<>()).add(i);
+        if (!same) for (Share i : core.itemsOf(b)) mine.computeIfAbsent(key(i.resource), k -> new ArrayList<>()).add(i);
         mine.forEach((k, its) -> {
-            if (core.hasRecipe(k)) return; // sync turns these into ready things
+            if (core.hasRecipe(b, k)) return; // sync turns these into ready things
             int was = Core.needed(its), gone = Math.min(was, low.getOrDefault(k, was)) - want.getOrDefault(k, 0);
             its.sort(Comparator.comparingInt(Share::got).reversed());
             for (Share i : its) {
@@ -110,12 +111,14 @@ final class Follow {
             }
             core.drop(its.stream().filter(i -> i.needed <= 0).toList());
         });
-        core.sync(b, heir);
+        if (!same) core.sync(b, heir);
         Map<String, Integer> next = new HashMap<>();
         want.forEach((k, v) -> next.put(k, Math.min(v, low.getOrDefault(k, v))));
         for (Goal g : goals) next.put("g:" + g.id, Math.min(g.qty - g.have, low.getOrDefault("g:" + g.id, g.qty - g.have)));
         b.game.low = next;
     }
+
+    private static List<List<Object>> told(List<Goal> goals) { return goals.stream().map(g -> List.<Object>of(g.id, String.valueOf(g.item), g.name, g.qty, g.have, g.ready)).toList(); }
 
     private void hut(Colony c, Build b, Hut h) {
         // empty: the server has restarted and the builder counts anew; till then the list and the progress stay as they were
@@ -130,7 +133,7 @@ final class Follow {
     Build start(Colony c, String key, Hut h) {
         if (h.items.isEmpty()) return null;
         Build b = new Build();
-        b.id = Core.id(); b.name = h.name; b.created = Core.now(); b.colonyId = c.id; b.members = new ArrayList<>(c.members);
+        b.id = Core.id(); b.name = h.name; b.created = Core.now(); b.colonyId = c.id; b.members = new ArrayList<>(c.members); b.picks = c.picks;
         b.game = new Data.Game();
         b.game.key = key; b.game.order = h.order; b.game.at = h.at; b.game.t = Core.now();
         try { hut(c, b, h); }

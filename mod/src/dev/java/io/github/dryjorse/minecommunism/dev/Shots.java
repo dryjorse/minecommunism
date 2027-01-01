@@ -100,7 +100,7 @@ public final class Shots {
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 1, 0);
                 mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), Integer.parseInt(a), 0, 0, 0);
             }
-            case "fly", "colony", "shop", "teach", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
+            case "fly", "colony", "cuts", "shop", "teach", "builder", "order", "hut", "cancel", "finish", "go", "place", "warehouse", "store", "lan", "gone", "flag", "kick", "pack" -> mc.player.connection.sendCommand("stage " + line);
             case "run" -> mc.player.connection.sendCommand(a);
             case "actor" -> {
                 String[] q = a.split(" ");

@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
@@ -73,6 +74,7 @@ final class Core {
     List<String> awake = List.of();
     /** how the game makes a thing, or null; set when there is a game to ask */
     Function<Recipe, Crafting.Layout> layouts = r -> null;
+    final Choices choices = new Choices(this);
     /** keys of the colonies the game has now: a linked one that is not here may be deleted */
     final Set<String> present = new HashSet<>();
     private List<Recipe> indexed;
@@ -134,11 +136,29 @@ final class Core {
         if (indexed != d.recipes || indexedSize != d.recipes.size()) { indexed = d.recipes; indexedSize = indexed.size(); byKey = Crafting.index(indexed); }
         return byKey;
     }
-    boolean hasRecipe(String k) { return recipes().containsKey(k); }
-    Crafting.Layout layout(String name) { Recipe r = recipes().get(key(name)); return r == null ? null : layouts.apply(r); }
-    Crafting.Result breakdown(List<Qty> goals) { return Crafting.breakdown(recipes(), goals); }
+    private record Own(Map<String, Recipe> common, Map<String, Recipe> picks, Map<String, Recipe> by) {}
+    private final Map<Build, Own> owns = new WeakHashMap<>();
+    /** The recipes this build is counted by: the common ones and what was chosen for it. The same object until something of it changes. */
+    Map<String, Recipe> by(Build b) {
+        Map<String, Recipe> common = recipes();
+        if (b.picks == null) return common;
+        Own o = owns.get(b);
+        if (o != null && o.common == common && o.picks == b.picks) return o.by;
+        Map<String, Recipe> top = new HashMap<>(), by = Crafting.over(common, top);
+        for (boolean chosen : new boolean[]{true, false}) b.picks.forEach((k, r) -> {
+            if (chosen == Boolean.TRUE.equals(r.game) || !chosen && by.containsKey(k)) return;
+            top.put(k, r);
+            if (Crafting.cycle(by, r.name) != null) top.remove(k); // the common recipes have changed since
+        });
+        owns.put(b, new Own(common, b.picks, by));
+        return by;
+    }
+    Recipe common(String k) { return recipes().get(k); }
+    boolean hasRecipe(Build b, String k) { return by(b).containsKey(k); }
+    Crafting.Layout layout(Build b, String name) { Recipe r = by(b).get(key(name)); return r == null ? null : layouts.apply(r); }
+    Crafting.Result breakdown(Build b, List<Qty> goals) { return Crafting.breakdown(by(b), goals); }
 
-    private static double weight(String name) {
+    static double weight(String name) {
         String s = lc(name), best = "";
         double w = 1.5;
         for (Preset p : PRESETS) if (lc(p.name).equals(s)) return p.weight;
@@ -193,9 +213,9 @@ final class Core {
         return GSON.toJson(l);
     }
 
-    void checkGoals(List<Goal> goals) { if (tooMuch(goals)) throw new Refuse(400, TOO_MUCH); }
-    boolean tooMuch(List<Goal> goals) {
-        return goals.stream().anyMatch(g -> g.qty > MAX_NEED || g.qty < 0) || breakdown(demand(goals)).roots().stream().anyMatch(r -> r.qty() > MAX_NEED);
+    void checkGoals(Build b, List<Goal> goals) { if (tooMuch(b, goals)) throw new Refuse(400, TOO_MUCH); }
+    boolean tooMuch(Build b, List<Goal> goals) {
+        return goals.stream().anyMatch(g -> g.qty > MAX_NEED || g.qty < 0) || breakdown(b, demand(goals)).roots().stream().anyMatch(r -> r.qty() > MAX_NEED);
     }
 
     List<Share> shares(Build b, String k) { return d.items.stream().filter(i -> i.buildId.equals(b.id) && key(i.resource).equals(k)).toList(); }
@@ -235,16 +255,16 @@ final class Core {
         List<Share> before = itemsOf(b).stream().map(Share::copy).toList();
         for (Goal g : b.goals) {
             String k = key(g.name);
-            List<Share> its = hasRecipe(k) ? shares(b, k) : List.of();
+            List<Share> its = hasRecipe(b, k) ? shares(b, k) : List.of();
             if (its.isEmpty()) continue;
             // it was raw before and has a recipe now: what is gathered counts as made
             int got = Math.min(got(its), g.left());
             if (got > 0) { g.ready += got; g.made = Math.min(g.qty, g.made + got); }
             drop(its);
         }
-        List<Goal> lost = b.goals.stream().filter(g -> (g.made > 0 || g.ready > 0) && !hasRecipe(key(g.name))).toList();
+        List<Goal> lost = b.goals.stream().filter(g -> (g.made > 0 || g.ready > 0) && !hasRecipe(b, key(g.name))).toList();
         for (Goal g : lost) g.ready = 0;
-        List<Qty> roots = breakdown(demand(b.goals)).roots();
+        List<Qty> roots = breakdown(b, demand(b.goals)).roots();
         Map<String, Qty> want = new LinkedHashMap<>();
         for (Qty r : roots) want.put(key(r.name()), r);
         List<Share> mine = itemsOf(b);
@@ -290,17 +310,17 @@ final class Core {
 
     /** The shares were counted by other recipes than the ones there are now. */
     boolean outdated(Build b) {
-        return !signature(breakdown(demand(b.goals)).roots()).equals(b.craftRoots) || b.goals.stream().anyMatch(g -> (g.made > 0 || g.ready > 0) && !hasRecipe(key(g.name)));
+        return !signature(breakdown(b, demand(b.goals)).roots()).equals(b.craftRoots) || b.goals.stream().anyMatch(g -> (g.made > 0 || g.ready > 0) && !hasRecipe(b, key(g.name)));
     }
     /** Recount builds without an undo to offer; a build where gathered things would vanish keeps «Пересчитать». */
     void syncOutdated() {
         for (Build b : d.builds) {
-            if (!outdated(b) || tooMuch(b.goals)) continue;
+            if (!outdated(b) || tooMuch(b, b.goals)) continue;
             Map<String, Long> want = new HashMap<>();
-            for (Qty r : breakdown(demand(b.goals)).roots()) want.put(key(r.name()), r.qty());
+            for (Qty r : breakdown(b, demand(b.goals)).roots()) want.put(key(r.name()), r.qty());
             Set<String> keys = new HashSet<>();
             for (Share i : itemsOf(b)) keys.add(key(i.resource));
-            boolean loses = keys.stream().anyMatch(k -> !(hasRecipe(k) && b.goals.stream().anyMatch(g -> key(g.name).equals(k))) && got(shares(b, k)) > want.getOrDefault(k, 0L));
+            boolean loses = keys.stream().anyMatch(k -> !(hasRecipe(b, k) && b.goals.stream().anyMatch(g -> key(g.name).equals(k))) && got(shares(b, k)) > want.getOrDefault(k, 0L));
             if (!loses) sync(b, "");
         }
     }
@@ -313,7 +333,7 @@ final class Core {
         List<Recipe> old = d.recipes;
         d.recipes = next;
         List<Build> hit = d.builds.stream().filter(this::outdated).toList();
-        for (Build b : hit) if (tooMuch(b.goals)) { d.recipes = old; throw new Refuse(400, TOO_MUCH + (b.isOwn() ? " в чьей-то личной постройке" : " в постройке «" + b.name + "»")); }
+        for (Build b : hit) if (tooMuch(b, b.goals)) { d.recipes = old; throw new Refuse(400, TOO_MUCH + (b.isOwn() ? " в чьей-то личной постройке" : " в постройке «" + b.name + "»")); }
         undos.values().removeIf(u -> u.recipes != null); // an older list would wipe this change
         List<Snap> parts = new ArrayList<>();
         for (Build b : hit) {
@@ -332,7 +352,7 @@ final class Core {
         undos.remove(token);
         d.recipes = u.recipes;
         for (Snap part : u.parts) { Build b = build(part.bid); if (b != null) putBack(b, part); }
-        for (Build b : d.builds) if (outdated(b) && !tooMuch(b.goals)) sync(b, ""); // changed since, so there was no snapshot to put back
+        for (Build b : d.builds) if (outdated(b) && !tooMuch(b, b.goals)) sync(b, ""); // changed since, so there was no snapshot to put back
     }
 
     /** Checks a recipe: `self` is the one it replaces, or null. */
@@ -364,11 +384,11 @@ final class Core {
         String k = key(name);
         List<Goal> goals = new ArrayList<>(b.goals.stream().map(Goal::copy).toList());
         put(goals, name, qty, false);
-        checkGoals(goals);
+        checkGoals(b, goals);
         b.goals = goals;
         // in an own build what is added for another player is theirs at once, not the author's
-        sync(b, b.isOwn() && !hasRecipe(k) ? assignee : "");
-        if (assignee.isEmpty() || hasRecipe(k)) return;
+        sync(b, b.isOwn() && !hasRecipe(b, k) ? assignee : "");
+        if (assignee.isEmpty() || hasRecipe(b, k)) return;
         Share free = shares(b, k).stream().filter(i -> i.assignee.isEmpty() && !i.done && i.needed >= qty).findFirst().orElse(null);
         if (free == null) return;
         if (free.needed == qty) free.assignee = assignee; else cutOff(b, free, qty, assignee);
@@ -384,7 +404,7 @@ final class Core {
     void applyList(Build b, List<Data.Amount> list, boolean replace) {
         List<Goal> goals = new ArrayList<>(b.goals.stream().map(Goal::copy).toList());
         for (Data.Amount x : list) put(goals, x.name, x.qty, replace);
-        checkGoals(goals);
+        checkGoals(b, goals);
         b.goals = goals;
         sync(b, "");
     }
@@ -394,7 +414,7 @@ final class Core {
     /** The step is made, or not after all. A goal of a build kept by hand is made with it. */
     void mark(Build b, User u, String name, boolean done) {
         String k = key(name);
-        List<Crafting.Step> now = breakdown(demand(b.goals)).steps();
+        List<Crafting.Step> now = breakdown(b, demand(b.goals)).steps();
         Map<String, Data.Mark> marks = b.steps == null ? new LinkedHashMap<>() : new LinkedHashMap<>(b.steps);
         Goal g = b.led() ? null : b.goals.stream().filter(x -> key(x.name).equals(k)).findFirst().orElse(null);
         if (done) {
@@ -595,6 +615,11 @@ final class Core {
 
     private static final long UNDO_MS = 20_000; // the message shows for 15 s; a little slack
     static final class Snap {
+        Map<String, Recipe> picks;
+        /** a choice has changed what the colony starts new builds with */
+        boolean usual; Map<String, Recipe> was;
+        /** a player who may take it back without managing the build */
+        String by;
         String bid; final long t = System.currentTimeMillis();
         List<String> members, helpers; List<Goal> goals; String craftRoots; List<Share> items;
         /** counts the action itself left, by id of a share or a goal: another count means a player marked something since */
@@ -608,7 +633,7 @@ final class Core {
     }
     Snap snapshot(Build b) {
         Snap s = new Snap();
-        s.bid = b.id; s.members = b.members; s.helpers = b.helpers; s.craftRoots = b.craftRoots;
+        s.bid = b.id; s.members = b.members; s.helpers = b.helpers; s.craftRoots = b.craftRoots; s.picks = b.picks;
         s.goals = b.goals.stream().map(Goal::copy).toList();
         s.items = itemsOf(b).stream().map(Share::copy).toList();
         return s;
@@ -649,6 +674,9 @@ final class Core {
         for (Goal g : b.goals) if (!Integer.valueOf(g.made).equals(u.after.get(g.id))) made.put(g.id, g.made);
         List<Goal> goals = new ArrayList<>();
         for (Goal g : u.goals) { Goal x = g.copy(); x.made = made.getOrDefault(g.id, g.made); goals.add(x); }
-        b.helpers = u.helpers; b.members = u.members; b.goals = goals; b.craftRoots = u.craftRoots;
+        b.helpers = u.helpers; b.members = u.members; b.goals = goals; b.craftRoots = u.craftRoots; b.picks = u.picks;
+        if (b.game != null) b.game.low = null;
+        Colony c = u.usual ? colony(b.colonyId) : null;
+        if (c != null) c.picks = u.was;
     }
 }

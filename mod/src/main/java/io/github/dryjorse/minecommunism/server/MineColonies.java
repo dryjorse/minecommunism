@@ -89,6 +89,7 @@ final class MineColonies {
     }
 
     private void builders(IColony c, Data.Colony ours) {
+        recipes.mend(follow, c.getWorld());
         Set<String> orders = new HashSet<>();
         for (IServerWorkOrder o : c.getWorkManager().getWorkOrders().values()) if (!(o instanceof WorkOrderMiner)) orders.add(Follow.order(o.getID(), at(o.getLocation())));
         Map<String, Integer> levels = new HashMap<>();

@@ -1,5 +1,6 @@
 package io.github.dryjorse.minecommunism.server;
 
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -33,7 +34,17 @@ final class Crafting {
     }
 
     /** Names on a loop reachable from `name`, or null. */
-    static List<String> cycle(List<Data.Recipe> recipes, String name) { return walk(index(recipes), new HashSet<>(), new ArrayList<>(), name); }
+    static List<String> cycle(List<Data.Recipe> recipes, String name) { return cycle(index(recipes), name); }
+    static List<String> cycle(Map<String, Data.Recipe> by, String name) { return walk(by, new HashSet<>(), new ArrayList<>(), name); }
+
+    /** The recipes of `under` with some of them replaced; for looking up only. */
+    static Map<String, Data.Recipe> over(Map<String, Data.Recipe> under, Map<String, Data.Recipe> top) {
+        return new AbstractMap<>() {
+            @Override public Data.Recipe get(Object k) { Data.Recipe r = top.get(k); return r != null ? r : under.get(k); }
+            @Override public boolean containsKey(Object k) { return top.containsKey(k) || under.containsKey(k); }
+            @Override public Set<Entry<String, Data.Recipe>> entrySet() { throw new UnsupportedOperationException(); }
+        };
+    }
 
     private static List<String> walk(Map<String, Data.Recipe> by, Set<String> done, List<String> path, String n) {
         String k = key(n);

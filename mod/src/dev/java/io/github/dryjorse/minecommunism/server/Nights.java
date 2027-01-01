@@ -33,6 +33,7 @@ public final class Nights {
         w.setBlock(bed.below(), Blocks.STONE.defaultBlockState(), 3);
         w.setBlock(bed, Blocks.RED_BED.defaultBlockState(), 18);
         h.onEachTick(() -> { if (sleeper != null) { sleeper.doTick(); awake.doTick(); } });
+        h.runAfterDelay(5, () -> need(h, false)); // a run that crashed may have left it on
         h.runAfterDelay(20, () -> { h.assertTrue(rule(w) == 0, "by default one is not enough: " + rule(w)); lie(w, bed); });
         h.runAfterDelay(170, () -> {
             h.assertTrue(morning(w), "one sleeper did not end the night: " + w.getDayTime());
